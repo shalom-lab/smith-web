@@ -1,13 +1,13 @@
 import {
   BrowserOwnership, ChatSessionManager, DiagnosticLogger, EventBus, IndexedDBStorage, OpenAICompatibleAdapter,
   PlanStore, PromptManager, SessionHistoryReader, SessionNotes, Smith, StorageWorkspaceFiles, StoredLogs,
-  StoredSessions, failure, registerDiagnosticsTool, registerFileTools, registerHistoryTools, registerNoteTools,
+  StoredSessions, registerDiagnosticsTool, registerFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, success,
   type Grant, type ModelBinding, type Result
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
-import { BrowserModelSettings, type WebSettingsInput } from "./model-settings"
-export type { WebSettings, WebSettingsInput } from "./model-settings"
+import { BrowserModelSettings, type WebProvider, type WebSettingsInput } from "./model-settings"
+export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
 const selectedKey = "smith-web-selected-session"
@@ -24,20 +24,15 @@ function unwrap<T>(result: Result<T>): T {
   return result.data
 }
 
-function remoteModel(settings: BrowserModelSettings, requestedName?: string): ModelBinding {
-  const { endpoint, modelName, hasKey } = settings.read()
+function remoteModel(settings: BrowserModelSettings, provider: WebProvider, modelName: string): ModelBinding {
   return {
-    model: { providerId: "openai-compatible", modelName: requestedName ?? modelName },
+    model: { providerId: provider.id, modelName },
     budget, supportsTools: true,
-    adapter: hasKey ? new OpenAICompatibleAdapter({
-      baseUrl: endpoint,
-      getApiKey: () => {
-        const key = settings.key(endpoint)
-        if (!key) throw new Error("API Key 已清除")
-        return key
-      },
+    adapter: new OpenAICompatibleAdapter({
+      baseUrl: provider.endpoint,
+      getApiKey: async signal => unwrap(await settings.credential(provider.id, provider.endpoint, signal)),
       fetch: (url, init) => fetch(url, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" })
-    }) : { async generate() { return failure("请先在模型设置中填写 API Key，或选择本地演示。", 401) } }
+    })
   }
 }
 
@@ -49,10 +44,11 @@ export async function openWebHost() {
   if (!globalThis.navigator?.locks)
     throw new Error("当前环境无法锁定持久会话，请通过 HTTPS 或 localhost 打开工作区，并使用支持 Web Locks 的浏览器。")
   const store = unwrap(await IndexedDBStorage.open({ name: databaseName }))
+  const events = new EventBus()
+  const owner = new BrowserOwnership(databaseName)
+  const models = new BrowserModelSettings(localStorage, store, owner, events)
   try {
-    const models = new BrowserModelSettings(localStorage)
-    const events = new EventBus()
-    const owner = new BrowserOwnership(databaseName)
+    unwrap(await models.initialize())
     const sessions = new StoredSessions(store, events, owner)
     const notes = new SessionNotes(store, owner, events)
     const plans = new PlanStore(store, owner)
@@ -63,13 +59,24 @@ export async function openWebHost() {
     const logs = new StoredLogs(store, owner)
     const smith = new Smith({
       events, sessions, logger: new DiagnosticLogger(logs),
-      currentModel: () => models.read().hasKey ? remoteModel(models) : demoBinding,
+      currentModel: () => {
+        const { providers, defaultModel } = models.read()
+        const provider = providers.find(item => item.id === defaultModel?.providerId)
+        return provider && defaultModel ? remoteModel(models, provider, defaultModel.modelName) : demoBinding
+      },
       sessionModels: {
-        directory: chats,
-        resolve({ providerId, modelName }) {
-          if (providerId === "openai-compatible") return success(remoteModel(models, modelName))
+        directory: {
+          async getModel(sessionId) {
+            const pinned = await chats.getModel(sessionId)
+            if (!pinned.ok || pinned.data) return pinned
+            const selected = await models.getDefault()
+            if (!selected.ok || selected.data) return selected
+            return success(demoBinding.model)
+          }
+        },
+        resolve({ providerId, modelName }, signal) {
           if (providerId === "demo" && modelName === "smith-local") return success(demoBinding)
-          return failure("此浏览器宿主未配置会话选择的模型。")
+          return models.resolve({ providerId, modelName }, provider => remoteModel(models, provider, modelName), signal)
         }
       }
     })
@@ -93,26 +100,21 @@ export async function openWebHost() {
       createChat: (title?: string) => chats.create({ title, systemPrompt: prompt }),
       open: (sessionId: string) => smith.open({ sessionId, systemPrompt: prompt, grants }),
       listFiles: () => files.listPaths(new AbortController().signal),
-      settings: () => models.read(),
-      saveSettings(input: WebSettingsInput) {
-        const saved = models.save(input)
-        if (saved.ok) events.emit({ type: "default_model_changed", detail: "默认模型已更新" })
-        return saved
-      },
-      clearKey() {
-        const cleared = models.clearKey()
-        if (cleared.ok) events.emit({ type: "providers_changed", detail: "模型凭据已清除" })
-        return cleared
-      },
+      settings: models.read,
+      subscribeSettings: models.subscribe,
+      saveProvider: (input: WebSettingsInput) => models.save(input),
+      setDefaultModel: (id: string, model: string) => models.setDefault(id, model),
+      clearKey: (id: string) => models.clearKey(id),
+      removeProvider: (id: string) => models.remove(id),
       selectedSession: () => localStorage.getItem(selectedKey),
       selectSession(id: string | null) {
         if (id === null) localStorage.removeItem(selectedKey)
         else localStorage.setItem(selectedKey, id)
       },
-      close() { smith.close(); store.close() }
+      close() { models.close(); smith.close(); store.close() }
     }
   } catch (error) {
-    store.close()
+    models.close(); store.close()
     throw error
   }
 }

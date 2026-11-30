@@ -1,13 +1,18 @@
-import { failure, success, type Result } from "smith-agent-harness"
+import {
+  ProviderManager, failure, success, type EventBus, type IStorage, type ProviderInfo, type ProviderSelection,
+  type Result, type SessionOwnership
+} from "smith-agent-harness"
 
 export const DEFAULT_ENDPOINT = "https://api.openai.com/v1"
-const DEFAULT_MODEL = "gpt-4.1-mini"
-const configSlot = "openai-smith-web-config"
-const defaultKeySlot = "openai-smith-web-key"
+const legacyConfig = "openai-smith-web-config"
+const legacyKey = "openai-smith-web-key"
+const legacyId = "openai-compatible"
+const catalogLock = "web-provider-settings"
+const channelName = "smith-web-provider-settings"
 
-interface ModelSettings { endpoint: string; modelName: string }
-export interface WebSettings extends ModelSettings { hasKey: boolean }
-export interface WebSettingsInput extends ModelSettings { apiKey?: string }
+export interface WebProvider { id: string; name: string; endpoint: string; models: readonly string[]; hasKey: boolean }
+export interface WebSettings { providers: WebProvider[]; defaultModel: ProviderSelection | null }
+export interface WebSettingsInput { id?: string; name: string; endpoint: string; models: readonly string[]; apiKey?: string }
 
 function normalizeEndpoint(input: string): Result<string> {
   try {
@@ -15,62 +20,232 @@ function normalizeEndpoint(input: string): Result<string> {
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
     if (url.protocol !== "https:" && !(local && url.protocol === "http:"))
       return failure("模型服务地址需要使用 HTTPS。本机服务可以使用 HTTP。")
-    if (url.username || url.password || url.search || url.hash)
+    if (url.username || url.password || url.href.includes("?") || url.href.includes("#"))
       return failure("请输入 API 根地址，移除用户名、密码、查询参数和片段。")
     return success(url.href.replace(/\/+$/, ""))
   } catch { return failure("请输入有效的 API 根地址。") }
 }
 
-// A key can only be read for the exact endpoint where it was saved, including its path.
-function keySlot(endpoint: string) {
-  return endpoint === DEFAULT_ENDPOINT ? defaultKeySlot : defaultKeySlot + ":" + encodeURIComponent(endpoint)
+function keySlot(id: string, endpoint: string) {
+  if (id === legacyId) return endpoint === DEFAULT_ENDPOINT ? legacyKey : legacyKey + ":" + encodeURIComponent(endpoint)
+  return id + "-smith-web-key-" + encodeURIComponent(endpoint)
 }
 
+async function probe(provider: ProviderInfo, key: string | undefined, signal: AbortSignal): Promise<Result<void>> {
+  if (!key) return failure("请填写 API Key", 401)
+  const response = await fetch(provider.baseUrl + "/models", {
+    headers: { Authorization: "Bearer " + key }, signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer"
+  })
+  if (!response.ok) return failure("模型目录请求失败", response.status)
+  const content: unknown = await response.json()
+  if (!content || typeof content !== "object" || !("data" in content) || !Array.isArray(content.data) ||
+    !content.data.every(item => item && typeof item.id === "string" && item.id.trim()))
+    return failure("模型目录格式无效", 422)
+  return success(undefined)
+}
+
+/** Smith owns the provider catalog; browser credentials are bound to one provider and its exact API root. */
 export class BrowserModelSettings {
-  constructor(private readonly storage: Storage) {}
+  private readonly manager: ProviderManager
+  private snapshot: WebSettings = { providers: [], defaultModel: null }
+  private readonly listeners = new Set<() => void>()
+  private readonly channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(channelName) : undefined
+  private readonly onExternalChange = () => { void this.refresh() }
 
-  private config(): ModelSettings {
-    const input: unknown = JSON.parse(this.storage.getItem(configSlot) ?? "null")
-    if (input === null) return { endpoint: DEFAULT_ENDPOINT, modelName: DEFAULT_MODEL }
-    if (typeof input === "object" && "endpoint" in input && typeof input.endpoint === "string" &&
-        "modelName" in input && typeof input.modelName === "string" && input.modelName.trim()) {
-      const endpoint = normalizeEndpoint(input.endpoint)
-      if (endpoint.ok) return { endpoint: endpoint.data, modelName: input.modelName.trim() }
+  constructor(private readonly storage: Storage, private readonly store: IStorage, private readonly owner: SessionOwnership,
+    private readonly events: EventBus) {
+    this.manager = new ProviderManager(store, async (ref, id) => {
+      const provider = await this.manager.get(id)
+      if (!provider.ok || !provider.data || ref !== keySlot(id, provider.data.baseUrl)) return failure("提供方的密钥绑定已失效")
+      const key = storage.getItem(ref)?.trim()
+      return key ? success(key) : failure("此提供方尚未配置 API Key", 401)
+    }, probe, owner)
+  }
+
+  async initialize(): Promise<Result<void>> {
+    const ready = await this.owner.runExclusive(catalogLock, async () => {
+      const migrated = await this.migrate()
+      return migrated.ok ? this.updateSnapshot() : migrated
+    })
+    if (ready.ok) {
+      this.channel?.addEventListener("message", this.onExternalChange)
+      window.addEventListener("focus", this.onExternalChange)
     }
-    throw new Error("浏览器保存的模型设置无效，请重新保存。")
+    return ready
   }
 
-  read(): WebSettings {
-    try {
-      const config = this.config()
-      return { ...config, hasKey: Boolean(this.key(config.endpoint)) }
-    } catch { return { endpoint: DEFAULT_ENDPOINT, modelName: DEFAULT_MODEL, hasKey: false } }
+  close() {
+    this.channel?.close()
+    window.removeEventListener("focus", this.onExternalChange)
+    this.listeners.clear()
   }
 
-  key(endpoint: string) { return this.storage.getItem(keySlot(endpoint))?.trim() || undefined }
+  read = () => this.snapshot
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
 
-  save(input: WebSettingsInput): Result<void> {
+  private async migrate(): Promise<Result<void>> {
+    const raw = this.storage.getItem(legacyConfig)
+    if (!raw && !this.storage.getItem(legacyKey)?.trim()) return success(undefined)
+    if (!raw) {
+      const existing = await this.manager.get(legacyId)
+      if (!existing.ok) return existing
+      if (existing.data) return success(undefined)
+    }
+    let endpoint = DEFAULT_ENDPOINT, model = "gpt-4.1-mini"
+    if (raw) {
+      try {
+        const config = JSON.parse(raw)
+        if (typeof config?.endpoint !== "string" || typeof config.modelName !== "string" || !config.modelName.trim())
+          return success(undefined)
+        const valid = normalizeEndpoint(config.endpoint)
+        if (!valid.ok) return success(undefined)
+        endpoint = valid.data
+        model = config.modelName.trim()
+      } catch { return success(undefined) }
+    }
+    const imported = await this.manager.importExisting({ id: legacyId, name: endpoint === DEFAULT_ENDPOINT ? "OpenAI" : new URL(endpoint).host,
+      models: [model], baseUrl: endpoint, credentialRef: keySlot(legacyId, endpoint) })
+    if (!imported.ok && imported.code !== 409) return imported
+    if (imported.ok && this.key(legacyId, endpoint)) {
+      const selected = await this.manager.getDefault()
+      if (!selected.ok) return selected
+      if (!selected.data) {
+        const chosen = await this.manager.setDefault(legacyId, model)
+        if (!chosen.ok) return chosen
+      }
+    }
+    if (raw) this.storage.removeItem(legacyConfig)
+    return success(undefined)
+  }
+
+  private key(id: string, endpoint: string) { return this.storage.getItem(keySlot(id, endpoint))?.trim() || undefined }
+
+  credential(id: string, endpoint: string, signal: AbortSignal) {
+    return this.manager.connect(id, async (config, key) =>
+      config.baseUrl === endpoint && key ? success(key) : failure("模型服务或凭据已变更", 409), signal)
+  }
+
+  private view(info: ProviderInfo): WebProvider {
+    return { id: info.id, name: info.name, models: info.models, endpoint: info.baseUrl, hasKey: Boolean(this.key(info.id, info.baseUrl)) }
+  }
+
+  private async updateSnapshot(): Promise<Result<void>> {
+    const [items, selected] = await Promise.all([this.manager.list(), this.manager.getDefault()])
+    if (!items.ok) return items
+    if (!selected.ok) return selected
+    const next = { providers: items.data.map(info => this.view(info)), defaultModel: selected.data }
+    const previous = this.snapshot
+    const providersChanged = JSON.stringify(previous.providers) !== JSON.stringify(next.providers)
+    const defaultChanged = previous.defaultModel?.providerId !== next.defaultModel?.providerId ||
+      previous.defaultModel?.modelName !== next.defaultModel?.modelName
+    if (!providersChanged && !defaultChanged) return success(undefined)
+    this.snapshot = next
+    for (const listener of this.listeners) listener()
+    if (providersChanged) this.events.emit({ type: "providers_changed", detail: "提供方已更新" })
+    if (defaultChanged)
+      this.events.emit({ type: "default_model_changed", detail: "默认模型已更新" })
+    return success(undefined)
+  }
+
+  private refresh() { return this.owner.runExclusive(catalogLock, () => this.updateSnapshot()) }
+
+  private mutate<T>(action: () => Promise<Result<T>>): Promise<Result<T>> {
+    return this.owner.runExclusive(catalogLock, async () => {
+      const previous = this.snapshot
+      const result = await action()
+      const refreshed = await this.updateSnapshot()
+      if (this.snapshot !== previous) this.channel?.postMessage("refresh")
+      return refreshed.ok ? result : refreshed
+    })
+  }
+
+  async save(input: WebSettingsInput): Promise<Result<WebProvider>> {
     const endpoint = normalizeEndpoint(input.endpoint)
     if (!endpoint.ok) return endpoint
-    const modelName = input.modelName.trim()
-    if (!modelName) return failure("请填写模型名称。")
-    const key = input.apiKey?.trim()
-    if (key && !/^[\x21-\x7e]+$/.test(key)) return failure("API Key 包含空格或无效字符。")
-    try {
-      let previous: ModelSettings | undefined
-      try { previous = this.config() } catch { /* Allow replacing a corrupt preference. */ }
-      if (previous && previous.endpoint !== endpoint.data && !key && !this.key(endpoint.data))
-        return failure("更换服务地址时，请填写该服务的 API Key。")
-      if (key) this.storage.setItem(keySlot(endpoint.data), key)
-      this.storage.setItem(configSlot, JSON.stringify({ endpoint: endpoint.data, modelName }))
-      return success(undefined)
-    } catch { return failure("无法保存模型设置，请检查浏览器的站点存储权限。") }
+    const name = input.name.trim()
+    const models = input.models.map(model => model.trim())
+    if (!name || !models.length || models.some(model => !model) || new Set(models).size !== models.length)
+      return failure("请填写提供方名称和不重复的模型名称。")
+    const id = input.id ?? crypto.randomUUID()
+    return this.mutate(async () => {
+      const existing = await this.manager.get(id)
+      if (!existing.ok) return existing
+      if (input.id && !existing.data) return failure("此提供方已删除，请重新添加。", 404)
+      const previous = existing.data
+      const slot = keySlot(id, endpoint.data)
+      const key = input.apiKey?.trim() || (previous?.baseUrl === endpoint.data ? this.key(id, endpoint.data) : undefined)
+      if (!key || !/^[\x21-\x7e]+$/.test(key)) return failure("请为此提供方的 API 根地址填写有效的 API Key。")
+      const before = await this.manager.list()
+      if (!before.ok) return before
+      if (before.data.some(item => item.id !== id && item.name.toLowerCase() === name.toLowerCase()))
+        return failure("此提供方名称已使用，请为不同连接填写不同名称。", 409)
+      const oldKey = this.storage.getItem(slot)
+      // Only the validation instance sees the candidate. Existing chats retain their published credential
+      // during the probe. The catalog lock covers publication and rollback across all browser tabs.
+      const writer = new ProviderManager(this.store, async () => success(key), async (config, secret, signal) => {
+        const tested = await probe(config, secret, signal)
+        if (tested.ok) {
+          signal.throwIfAborted()
+          this.storage.setItem(slot, key)
+        }
+        return tested
+      }, this.owner)
+      const saved = await writer.saveAfterTest({ id, name, baseUrl: endpoint.data, models, credentialRef: slot },
+        AbortSignal.timeout(15_000))
+      if (!saved.ok) {
+        if (oldKey === null) this.storage.removeItem(slot)
+        else this.storage.setItem(slot, oldKey)
+        return failure("无法验证模型服务。请检查 API 根地址、API Key、跨域设置及 /models 响应。", saved.code)
+      }
+      if (previous && previous.baseUrl !== endpoint.data) this.storage.removeItem(keySlot(id, previous.baseUrl))
+      if (before.data.length === 0) {
+        const chosen = await this.manager.setDefault(id, models[0])
+        if (!chosen.ok) return chosen
+      }
+      return success(this.view(saved.data))
+    })
   }
 
-  clearKey(): Result<void> {
-    try {
-      this.storage.removeItem(keySlot(this.config().endpoint))
+  setDefault(id: string, model: string) {
+    return this.mutate(() => this.manager.setDefault(id, model))
+  }
+
+  clearKey(id: string) {
+    return this.mutate(async () => {
+      const current = await this.manager.get(id)
+      if (!current.ok) return current
+      if (!current.data) return failure("此提供方已删除。", 404)
+      this.storage.removeItem(keySlot(id, current.data.baseUrl))
       return success(undefined)
-    } catch { return failure("无法清除当前服务的 API Key。") }
+    })
+  }
+
+  remove(id: string) {
+    return this.mutate(async () => {
+      const current = await this.manager.get(id)
+      if (!current.ok) return current
+      const removed = await this.manager.remove(id)
+      if (removed.ok && current.data) this.storage.removeItem(keySlot(id, current.data.baseUrl))
+      return removed
+    })
+  }
+
+  getDefault() { return this.manager.getDefault() }
+
+  resolve<T>(selection: ProviderSelection, bind: (provider: WebProvider) => T, signal: AbortSignal): Promise<Result<T>> {
+    return this.owner.runExclusive(catalogLock, async () => {
+      const current = await this.manager.get(selection.providerId)
+      if (!current.ok) return current
+      if (!current.data) return failure("此会话的提供方已删除，请切换模型。", 404)
+      const info = this.view(current.data)
+      if (!info.hasKey) return failure("此提供方缺少 API Key，请打开连接设置。", 401)
+      if (info.id !== legacyId && !info.models.includes(selection.modelName))
+        return failure("此提供方已移除会话指定的模型，请切换模型。", 404)
+      signal.throwIfAborted()
+      return success(bind(info))
+    })
   }
 }

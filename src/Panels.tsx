@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { MAX_WORKSPACE_BYTES } from "smith-agent-harness"
+import { MAX_WORKSPACE_BYTES, type Result } from "smith-agent-harness"
 import { Icon, type IconName } from "./Icons"
 import type { WebHost } from "./host"
 import "./Panels.css"
 
-interface PanelProps { host: WebHost; onClose: () => void; onSaved?: () => void }
+interface PanelProps { host: WebHost; onClose: () => void }
 
 function Drawer({ title, icon, onClose, children }: {
   title: string; icon: IconName; onClose: () => void; children: ReactNode
@@ -30,39 +30,109 @@ function Drawer({ title, icon, onClose, children }: {
   </dialog>
 }
 
-export function SettingsPanel({ host, onClose, onSaved }: PanelProps) {
-  const [settings, setSettings] = useState(() => host.settings())
-  const [endpoint, setEndpoint] = useState(settings.endpoint)
-  const [modelName, setModelName] = useState(settings.modelName)
-  const [apiKey, setKey] = useState("")
+type ModelSettings = ReturnType<WebHost["settings"]>
+type Provider = ModelSettings["providers"][number]
+
+interface ProviderDraft {
+  id?: string
+  name: string
+  endpoint: string
+  models: string
+  apiKey: string
+}
+
+export function SettingsPanel({ host, settings, onClose }: PanelProps & { settings: ModelSettings }) {
+  const [draft, setDraft] = useState<ProviderDraft | null>(null)
+  const [confirm, setConfirm] = useState<"clear" | "remove" | null>(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [forget, setForget] = useState(false)
-  return <Drawer title="模型设置" icon="settings" onClose={onClose}>
-    <form className="sw-panel-body" onSubmit={event => {
-      event.preventDefault()
-      const result = host.saveSettings({ endpoint, modelName, apiKey })
+  const [notice, setNotice] = useState("")
+  const existing = settings.providers.find(item => item.id === draft?.id)
+  const selected = settings.defaultModel
+
+  function edit(provider?: Provider) {
+    setDraft({
+      id: provider?.id, name: provider?.name ?? "", endpoint: provider?.endpoint ?? "",
+      models: provider?.models.join("\n") ?? "", apiKey: ""
+    })
+    setConfirm(null); setError(""); setNotice("")
+  }
+  function back() { setDraft(null); setConfirm(null); setError("") }
+  async function apply(action: () => Promise<Result<unknown>>, message: string, done?: () => void) {
+    setBusy(true); setError(""); setNotice("")
+    try {
+      const result = await action()
       if (!result.ok) { setError(result.msg); return }
-      setKey(""); onSaved?.(); onClose()
-    }}>
-      <p className="sw-panel-intro">连接 OpenAI 或兼容 Chat Completions 的模型服务。</p>
-      <label className="sw-field">API 根地址<input type="url" value={endpoint} required autoComplete="off" spellCheck={false}
-        onChange={event => setEndpoint(event.target.value)} placeholder="https://api.openai.com/v1"/></label>
-      <label className="sw-field">默认模型<input value={modelName} required autoComplete="off" spellCheck={false}
-        onChange={event => setModelName(event.target.value)} placeholder="gpt-4.1-mini"/></label>
-      <label className="sw-field">API Key<input type="password" autoComplete="off" spellCheck={false} value={apiKey}
-        onChange={event => setKey(event.target.value)} placeholder={settings.hasKey && endpoint === settings.endpoint ? "已保存，留空沿用" : "输入此服务的密钥"}/></label>
-      <small className="sw-help">密钥保存在此浏览器。更换服务会影响所有远程模型会话，下一次发送时，会话上下文将直接发往新地址。服务需允许来自本页面的跨域请求。</small>
+      done?.()
+      setNotice(message)
+    } catch { setError("更新提供方设置失败，请重试。") }
+    finally { setBusy(false) }
+  }
+  const field = (key: keyof Omit<ProviderDraft, "id">, value: string) =>
+    setDraft(current => current && { ...current, [key]: value })
+
+  return <Drawer title={draft ? (draft.id ? "编辑提供方" : "添加提供方") : "模型提供方"} icon="settings" onClose={() => { if (!busy) onClose() }}>
+    <div className="sw-panel-body">
+      {draft ? <form className="sw-provider-form" onSubmit={event => {
+        event.preventDefault()
+        if (busy) return
+        const models = draft.models.split(/\r?\n/).map(model => model.trim()).filter(Boolean)
+        void apply(() => host.saveProvider({ id: draft.id, name: draft.name, endpoint: draft.endpoint, models, apiKey: draft.apiKey }),
+          "提供方已保存。", back)
+      }}>
+        <label className="sw-field">提供方名称<input autoFocus required value={draft.name} disabled={busy} autoComplete="off"
+          placeholder="例如 OpenAI" onChange={event => field("name", event.target.value)}/></label>
+        <label className="sw-field">API 根地址<input type="url" required value={draft.endpoint} disabled={busy}
+          autoComplete="off" spellCheck={false} placeholder="https://api.openai.com/v1" onChange={event => field("endpoint", event.target.value)}/></label>
+        {existing && existing.endpoint !== draft.endpoint.trim() && <small className="sw-help">
+          更换地址后，使用「{existing.name}」的会话将连接到新地址。请填写该地址的密钥。</small>}
+        <label className="sw-field">模型列表<textarea required rows={3} value={draft.models} disabled={busy}
+          spellCheck={false} placeholder="每行填写一个模型 ID" onChange={event => field("models", event.target.value)}/></label>
+        <label className="sw-field">API Key<input type="password" value={draft.apiKey} disabled={busy} autoComplete="off" spellCheck={false}
+          placeholder={existing?.hasKey && existing.endpoint === draft.endpoint.trim() ? "已保存，留空沿用" : "输入此服务的密钥"}
+          onChange={event => field("apiKey", event.target.value)}/></label>
+        <small className="sw-help">保存时会向上方地址请求模型列表以验证连接。密钥保存在此浏览器。</small>
+        <div className="sw-provider-buttons"><button type="submit" className="sw-primary" disabled={busy || !!confirm}>
+          <Icon name="check" size={16}/>{busy ? "正在处理…" : "验证并保存"}</button>
+          <button type="button" className="sw-secondary" disabled={busy} onClick={back}>返回列表</button></div>
+        {existing && (confirm ? <div className="sw-confirm">
+          <p>{confirm === "remove" ? "删除「" + existing.name + "」及其密钥？固定使用它的会话需要重新选择提供方。"
+            : "清除「" + existing.name + "」在此浏览器保存的密钥？"}</p>
+          <button type="button" className="sw-secondary" disabled={busy} onClick={() => setConfirm(null)}>取消</button>
+          <button type="button" className="sw-danger" disabled={busy} onClick={() => {
+            if (confirm === "remove") void apply(() => host.removeProvider(existing.id), "提供方已删除。", back)
+            else void apply(() => host.clearKey(existing.id), "密钥已清除。", () => { field("apiKey", ""); setConfirm(null) })
+          }}>{confirm === "remove" ? "确认删除" : "确认清除"}</button></div> :
+          <div className="sw-provider-management">
+            {existing.hasKey && <button type="button" className="sw-link" disabled={busy}
+              onClick={() => setConfirm("clear")}>清除已保存的密钥</button>}
+            <button type="button" className="sw-link" disabled={busy} onClick={() => setConfirm("remove")}>删除提供方</button>
+          </div>)}
+      </form> : <>
+        <p className="sw-panel-intro">添加兼容 OpenAI Chat Completions 的服务，再从对话输入框选择提供方和模型。</p>
+        {settings.providers.length > 0 && <label className="sw-field">默认模型<select aria-label="默认模型" disabled={busy}
+          value={selected ? JSON.stringify([selected.providerId, selected.modelName]) : ""} onChange={event => {
+            const [id, model] = JSON.parse(event.target.value) as [string, string]
+            void apply(() => host.setDefaultModel(id, model), "默认模型已更新。")
+          }}>
+          {!selected && <option value="" disabled>当前使用本地演示</option>}
+          {settings.providers.map(provider => <optgroup key={provider.id} label={provider.name}>
+            {provider.models.map(model => <option key={model} value={JSON.stringify([provider.id, model])}>
+              {provider.name} · {model}</option>)}
+          </optgroup>)}
+        </select></label>}
+        <div className="sw-providers">{settings.providers.map(provider =>
+          <button type="button" key={provider.id} className="sw-provider-card" disabled={busy} aria-label={"编辑 " + provider.name}
+            onClick={() => edit(provider)}>
+            <span><strong>{provider.name}</strong><small>{provider.endpoint}</small>
+              <small>{provider.models.length} 个模型 · {provider.hasKey ? "已保存密钥" : "未设置密钥"}</small></span>
+            <Icon name="pen" size={16}/>
+          </button>)}</div>
+        <button type="button" className="sw-primary" disabled={busy} onClick={() => edit()}><Icon name="plus" size={16}/>添加提供方</button>
+      </>}
       {error && <p className="sw-error" role="alert">{error}</p>}
-      <button type="submit" className="sw-primary"><Icon name="check" size={16}/>保存连接设置</button>
-      {settings.hasKey && (forget ? <div className="sw-confirm"><p>清除当前服务在此浏览器保存的密钥？</p>
-        <button type="button" className="sw-secondary" onClick={() => setForget(false)}>取消</button>
-        <button type="button" className="sw-danger" onClick={() => {
-          const result = host.clearKey()
-          if (!result.ok) { setError(result.msg); return }
-          setSettings(host.settings()); setKey(""); setForget(false); setError(""); onSaved?.()
-        }}>确认清除</button></div> :
-        <button type="button" className="sw-link" onClick={() => setForget(true)}>清除已保存的密钥</button>)}
-    </form>
+      {notice && <p className="sw-notice" role="status">{notice}</p>}
+    </div>
   </Drawer>
 }
 

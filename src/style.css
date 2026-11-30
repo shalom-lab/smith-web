@@ -121,16 +121,15 @@ button, h1, h2, h3, p { margin: 0; }
 .composer-foot { justify-content: space-between; color: #626a59; font-size: 10px; margin: 8px 4px 0; }
 .composer-foot > span { display: inline-flex; align-items: center; gap: 6px; }
 .connection-dot { background: #618144; width: 5px; height: 5px; }
-.key-hint, .model-custom input, code, pre { font-family: var(--mono); }
+.key-hint, code, pre { font-family: var(--mono); }
 .key-hint i { font-style: normal; }
-.model-pop { position: absolute; z-index: 6; left: -26px; bottom: calc(100% + 10px); width: min(268px,78vw); background: #fffefa; border: 1px solid var(--line); border-radius: 10px; padding: 9px; box-shadow: 0 8px 25px #1d261826; }
-.model-pop h3, .model-custom label { display: block; font-size: 11px; color: var(--muted); padding: 5px 7px; }
-.model-pop > button { border: 0; background: transparent; padding: 8px; width: 100%; border-radius: 5px; display: flex; align-items: center; justify-content: space-between; font-size: 13px; text-align: left; }
-.model-pop > button:hover { background: #f0f3e7; }
-.model-custom { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
-.model-custom > div { display: flex; gap: 5px; }
-.model-custom input { width: 0; flex: 1; height: 32px; border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
-.model-custom button { background: #ebf4dd; border: 1px solid #c9d7bb; border-radius: 4px; font-size: 12px; }
+.model-pop { position: absolute; z-index: 6; left: -26px; bottom: calc(100% + 10px); width: min(295px,78vw); max-height: min(420px,50dvh); overflow-y: auto; background: #fffefa; border: 1px solid var(--line); border-radius: 10px; padding: 9px; box-shadow: 0 8px 25px #1d261826; }
+.model-pop h3, .model-provider h4 { margin: 0; font-size: 11px; color: var(--muted); padding: 5px 7px; overflow-wrap: anywhere; }
+.model-pop button { border: 0; background: transparent; padding: 8px; width: 100%; border-radius: 5px; display: flex; align-items: center; gap: 6px; justify-content: space-between; font-size: 13px; text-align: left; }
+.model-pop button:hover, .model-provider button[aria-pressed=true] { background: #f0f3e7; }
+.model-provider { border-block-start: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.model-provider button span { font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+.model-routing { padding: 6px 8px; color: var(--muted); font-size: 11px; }
 .message { display: flex; gap: 13px; margin-bottom: 26px; }
 .msg-avatar { flex: none; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: #242a20; }
 .msg-avatar img { width: 26px; height: 26px; }

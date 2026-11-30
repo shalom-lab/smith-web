@@ -1,27 +1,29 @@
 # Smith Web
 
-Smith 的浏览器工作台。打开网页就能在本地演示里制定计划、回答提问、审批写文件。想用自己的模型时，在侧栏打开 **连接设置**，填写 API 根地址、模型名和 API Key。[打开工作台](https://shalom-lab.github.io/smith-web/)
+Smith 的浏览器工作台。打开网页就能在本地演示里制定计划、回答提问、审批写文件。也可以保存多家模型提供方，在同一段对话里切换服务和模型。[打开工作台](https://shalom-lab.github.io/smith-web/)
 
 ## 第一次使用
 
 1. 点 **创建文件**，编辑输入框里的路径和内容，发送消息。
 2. 查看 Smith 发起的 `write_file` 请求，核对预览并批准。在 **工作区文件** 里打开刚写入的文件。你也可以手工编辑或导入 UTF-8 文本，每个文件上限 1 MiB。
-3. 需要接入远程模型时，填写一个支持 OpenAI Chat Completions、流式响应和工具调用的服务。它需要允许来自本站的浏览器跨域请求。
-4. 输入框下方可以为当前对话指定模型、跟随默认模型，或者切回 **Smith Local**。更换模型后可以继续同一段对话。远程服务地址由浏览器全局设置管理，更换后，后续远程请求的上下文会发往新地址。
+3. 打开 **连接设置 → 添加提供方**，填写名称、API 根地址、模型列表和该服务的 API Key。验证并保存后，可以继续添加其他提供方。服务需允许浏览器跨域访问，提供兼容 OpenAI 的 `GET /models` 和 `POST /chat/completions`，对话使用流式响应与工具调用。保存时只查询模型目录，实际发送消息时才开始生成。
+4. 在连接设置里选一个默认模型。输入框下方的 **切换模型** 可以让当前对话跟随默认设置，或固定到具体的「提供方 · 模型」。例如 A 和 B 都有 `chat` 时，固定为「A · chat」的对话会继续使用 A，即使全局默认已改为 B。
+5. 切到 B 后，从下一次请求起，Smith 会把这段对话所需的上下文发给 B，用 B 的密钥调用模型。切换和刷新都会保留原对话。如果固定的提供方被删除，这段对话会提示你重新选择。选择 **Smith Local** 可以返回本地演示。
 
 浏览器通过 IndexedDB 保存会话、计划、笔记、诊断日志和虚拟文件。各会话共用此站点的工作区文件，笔记和历史按会话隔离。刷新后可以继续对话，也可以恢复尚待确认的工具审批。清除站点数据会移除本地记录。
 
 ## 密钥与部署
 
-Pages 只提供静态网页。选择远程模型后，浏览器直接向配置的端点发请求。本地演示使用确定性的工具示例，运行期间无需模型服务。模型设置和密钥保存在这个站点的 `localStorage`，适合个人浏览器使用。
+Pages 负责分发静态网页。选择远程模型后，浏览器直接向对应提供方发请求。Smith 的 `ProviderManager` 在 IndexedDB 保存提供方目录和默认选择，会话持久化提供方 ID 和模型名。API Key 保存在本浏览器的 `localStorage`，设置页可更换或清除单个提供方的密钥。
 
 | 存储键 | 内容 |
 | --- | --- |
-| `openai-smith-web-config` | JSON 对象，包含 `endpoint`、`modelName` |
-| `openai-smith-web-key` | 默认端点 `https://api.openai.com/v1` 的密钥 |
-| `openai-smith-web-key:` + `encodeURIComponent(endpoint)` | 指定兼容端点的专属密钥，使用规范化后的完整根地址 |
+| `<providerId>-smith-web-key-` + `encodeURIComponent(endpoint)` | 新提供方的密钥，同时绑定提供方 ID 和规范化 API 根地址 |
+| `openai-smith-web-config` | 旧版配置，含 `endpoint`、`modelName`，升级时用于离线迁移 |
+| `openai-smith-web-key` | 旧版官方 OpenAI 端点的密钥，也支持首次打开前预先写入 |
+| `openai-smith-web-key:` + `encodeURIComponent(endpoint)` | 旧版自定义端点的密钥，迁移后旧会话可以继续使用原配置 |
 
-设置面板可清除当前服务的密钥。GitHub Pages 上同一 `owner.github.io` 域名的各项目共享浏览器源。自行部署到专用域名可获得独立的站点存储空间。
+可以在设置里填写密钥，也可以预先写入与提供方匹配的存储键，启动时会自动读取。GitHub Pages 上同一 `owner.github.io` 域名的各项目共享浏览器源。自行部署到专用域名可获得独立的站点存储空间。
 
 ## 本地开发
 

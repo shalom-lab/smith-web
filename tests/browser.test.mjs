@@ -36,7 +36,7 @@ async function readBody(req) {
   return body
 }
 
-test("Smith Web on a Pages subpath streams, restores approvals and keeps keys bound to their endpoints", async () => {
+test("Smith Web restores chats and approvals, migrates old settings and routes each provider to its own endpoint", async () => {
   const executable = await findChromium()
   await access(new URL("index.html", dist))
   const temporary = resolve(tmpdir())
@@ -44,6 +44,9 @@ test("Smith Web on a Pages subpath streams, restores approvals and keeps keys bo
   const completed = Promise.withResolvers()
   const continueStream = Promise.withResolvers()
   const requests = []
+  const probes = []
+  const credentials = { alpha: "Bearer fixture-key-a", beta: "Bearer fixture-key-b" }
+  let legacyBootstrap = false
   let appOrigin
 
   const api = createServer(async (req, res) => {
@@ -51,14 +54,27 @@ test("Smith Web on a Pages subpath streams, restores approvals and keeps keys bo
       if (req.headers.origin !== appOrigin) { res.writeHead(403).end(); return }
       res.setHeader("Access-Control-Allow-Origin", appOrigin)
       res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type")
-      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS")
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
       if (req.method === "OPTIONS") { res.writeHead(204).end(); return }
-      if (req.method !== "POST" || !/^\/(alpha|beta)\/chat\/completions$/.test(req.url)) {
+      const route = /^\/(alpha|beta)\/(models|chat\/completions)$/.exec(req.url)
+      if (!route) { res.writeHead(404).end(); return }
+      const [, service, resource] = route
+      const key = req.headers.authorization
+      if (req.method === "GET" && resource === "models") {
+        assert.equal(legacyBootstrap, false, "Migrating a previously saved provider transmitted its key")
+        probes.push({ service, key })
+        if (key !== credentials[service]) { res.writeHead(401).end(); return }
+        res.setHeader("Content-Type", "application/json")
+        res.end(JSON.stringify({ object: "list", data: ["shared-model", "alternate"].map(id => ({ id, object: "model" })) }))
+        return
+      }
+      if (req.method !== "POST" || resource !== "chat/completions") {
         res.writeHead(404).end()
         return
       }
       const body = JSON.parse(await readBody(req))
-      requests.push({ path: req.url, key: req.headers.authorization, body })
+      requests.push({ service, key, body })
+      assert.equal(key, credentials[service], "A chat was sent with a credential belonging to a different endpoint")
       const prompt = body.messages.findLast(item => item.role === "user")?.content
       const last = body.messages.at(-1)
       const completedCall = last.role === "tool" ? body.messages
@@ -87,7 +103,7 @@ test("Smith Web on a Pages subpath streams, restores approvals and keeps keys bo
         await continueStream.promise
         emit({ content: " and complete." })
       } else {
-        emit({ content: "Model replied from " + body.model })
+        emit({ content: service + " / " + body.model + " / " + prompt })
       }
       emit({}, reason)
       res.end("data: [DONE]\n\n")
@@ -112,6 +128,9 @@ test("Smith Web on a Pages subpath streams, restores approvals and keeps keys bo
         res.end(apiOrigin)
       } else if (req.method === "POST" && path === "/continue") {
         continueStream.resolve()
+        res.end()
+      } else if (req.method === "POST" && path === "/legacy-bootstrap") {
+        legacyBootstrap = true
         res.end()
       } else if (req.method === "POST" && path === "/result") {
         const result = JSON.parse(await readBody(req))
@@ -140,12 +159,33 @@ test("Smith Web on a Pages subpath streams, restores approvals and keeps keys bo
     await Promise.race([completed.promise, exited, timeout])
     assert.ok(requests.length >= 6)
     assert.ok(requests.every(req => req.body.stream === true))
-    const first = requests.filter(req => req.path.startsWith("/alpha/"))
-    const second = requests.filter(req => req.path.startsWith("/beta/"))
-    assert.ok(first.length >= 5 && second.length >= 1)
-    assert.ok(first.every(req => req.key === "Bearer fixture-key-a" && req.body.model === "fixture-a"))
-    assert.ok(second.every(req => req.key === "Bearer fixture-key-b" && req.body.model === "fixture-override"))
-    assert.ok(second.at(-1).body.messages.some(msg => msg.content === "stream fixture"), "model switch lost history")
+    assert.ok(probes.some(probe => probe.service === "alpha" && probe.key === credentials.alpha))
+    assert.ok(probes.some(probe => probe.service === "beta" && probe.key === credentials.beta))
+    assert.ok(probes.some(probe => probe.service === "alpha" && probe.key === "Bearer invalid-fixture-key"))
+    assert.ok(probes.every(probe => probe.key === credentials[probe.service] ||
+      (probe.service === "alpha" && probe.key === "Bearer invalid-fixture-key")), "A probe used another service's key")
+    const selected = prompt => {
+      const matches = requests.filter(({ body }) => body.messages.findLast(msg => msg.role === "user")?.content === prompt)
+      assert.equal(matches.length, 1, prompt)
+      return matches[0]
+    }
+    for (const [prompt, service, model] of [
+      ["pinned after new default", "alpha", "shared-model"],
+      ["switch to beta", "beta", "shared-model"],
+      ["switch back to alpha", "alpha", "alternate"],
+      ["follow global default", "beta", "shared-model"],
+      ["legacy migration", "alpha", "alternate"],
+    ]) {
+      const { body, service: actual } = selected(prompt)
+      assert.equal(actual, service, prompt)
+      assert.equal(body.model, model, prompt)
+    }
+    assert.ok(selected("switch to beta").body.messages.some(msg => msg.content === "stream fixture"), "switch lost early history")
+    assert.ok(selected("switch back to alpha").body.messages.some(msg => msg.content === "beta / shared-model / switch to beta"),
+      "switching back lost the other provider's answer")
+    assert.ok(!selected("follow global default").body.messages.some(msg => msg.content === "stream fixture"), "new chat included another chat's history")
+    assert.ok(!requests.some(req => req.body.messages.some(msg => msg.content === "removed provider fixture")),
+      "Deleting a pinned provider rerouted its conversation to another endpoint")
   } finally {
     clearTimeout(timer)
     continueStream.resolve()

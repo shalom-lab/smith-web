@@ -14,7 +14,7 @@
 .sw-panel-intro, .sw-help { margin: 0; color: #56614f; line-height: 1.65; font-size: 13px }
 .sw-help { font-size: 12px; margin-top: -9px }
 .sw-field { display: grid; gap: 8px; color: #353e2d; font-size: 13px; font-weight: 650 }
-.sw-field input, .sw-field textarea { width: 100%; border: 1px solid #bac1b0; border-radius: 8px; padding: 11px 12px; font: 400 14px/1.5 ui-monospace, Consolas, monospace; color: #20241c; background: #fff }
+.sw-field input, .sw-field textarea, .sw-field select { width: 100%; border: 1px solid #bac1b0; border-radius: 8px; padding: 11px 12px; font: 400 14px/1.5 ui-monospace, Consolas, monospace; color: #20241c; background: #fff }
 .sw-field textarea { resize: vertical; min-height: 100px }
 .sw-field :disabled { color: #626b58; background: #eff1e9 }
 .sw-drawer :focus-visible { outline: 2px solid #587725; outline-offset: 2px }
@@ -40,4 +40,16 @@
 .sw-file-list button span { flex: 1; overflow-wrap: anywhere; font: 13px/1.6 ui-monospace, Consolas, monospace }
 .sw-file-list button svg:last-child { transform: rotate(-90deg) }
 .sw-file-editor { display: grid; gap: 15px }
+.sw-providers { display: grid; gap: 8px }
+.sw-providers:empty { display: none }
+.sw-provider-card { display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 12px; border: 1px solid #cad2bd; border-radius: 9px; padding: 13px 15px; background: #fffefa; color: #334526 }
+.sw-provider-card:hover { background: #eff3e7; border-color: #a5b795 }
+.sw-provider-card span { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere }
+.sw-provider-card small { font-size: 12px; line-height: 1.5; color: #58664c }
+.sw-provider-form { display: grid; gap: 18px; min-width: 0 }
+.sw-provider-form textarea { min-height: 72px }
+.sw-provider-buttons, .sw-provider-management { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+.sw-provider-buttons .sw-primary { flex: 1 }
+.sw-provider-management { justify-content: space-between; border-top: 1px solid #d6dacd; padding-top: 15px }
+.sw-provider-management .sw-link { margin: 0; font-size: 12px }
 @media (max-width: 500px) { .sw-panel-header { padding: 16px 18px } .sw-panel-body { padding: 20px 18px } }

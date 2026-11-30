@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { ApprovalRequest, History, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
 import { FilesPanel, SettingsPanel } from "./Panels"
@@ -35,6 +35,9 @@ function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boole
 }
 
 type Panel = "settings" | "files" | "tools" | "chat" | null
+const noSettings = () => null
+const noSubscription = () => () => {}
+
 export default function App() {
   const chat = useChat()
   const { host, id, view, live, loading } = chat
@@ -42,7 +45,7 @@ export default function App() {
   const [sidebar, setSidebar] = useState(false)
   const [panel, setPanel] = useState<Panel>(null)
   const [modelMenu, setModelMenu] = useState(false)
-  const [modelInput, setModelInput] = useState("")
+  const [switchingModel, setSwitchingModel] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const streamBox = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
@@ -51,12 +54,15 @@ export default function App() {
   const drawer = useRef<HTMLElement>(null)
   const openDrawer = useRef<HTMLButtonElement>(null)
   const session = chat.sessions.find(row => row.id === id)
-  const settings = host?.settings()
-  const demo = session?.providerId === "demo" || (!session?.providerId && !settings?.hasKey)
-  const modelLabel = demo ? "Smith Local" : (session?.modelName ?? settings?.modelName)
+  const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
+  const providerId = session?.providerId ?? settings?.defaultModel?.providerId
+  const modelName = session?.modelName ?? settings?.defaultModel?.modelName
+  const provider = settings?.providers.find(item => item.id === providerId)
+  const demo = !providerId || providerId === "demo"
+  const modelLabel = demo ? "Smith Local" : (provider?.name ?? "提供方已移除") + " · " + modelName
   const status = view.status
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
-  const locked = loading || Boolean(live) || waiting || chat.creating || !host
+  const locked = loading || Boolean(live) || waiting || chat.creating || switchingModel || !host
   const welcome = !loading && !view.history.length && !live && !waiting
 
   function choose(target: string | null) {
@@ -115,9 +121,12 @@ export default function App() {
     return () => { document.removeEventListener("keydown", handle); opener?.focus() }
   }, [sidebar])
 
-  function changeModel(provider: "demo" | "openai-compatible" | null, name = "") {
+  async function changeModel(provider: string | null, name = "") {
     setModelMenu(false)
-    void chat.changeModel(provider, name).catch(error => chat.setError(error instanceof Error ? error.message : String(error)))
+    setSwitchingModel(true)
+    try { await chat.changeModel(provider, name) }
+    catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
+    finally { setSwitchingModel(false) }
   }
   return <div className="app-shell">
     {sidebar && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
@@ -176,26 +185,32 @@ export default function App() {
           <button type="button" className="attach-button icon-button" aria-label="打开工作区文件" title="工作区文件" disabled={!host}
             onClick={() => showPanel("files")}><Icon name="clip" size={17}/></button><span className="composer-rule"/>
           <div className="model-control" ref={menu}>
-            <button type="button" className="model-button" disabled={!host || loading || !!live || waiting} aria-label="切换模型"
-              aria-expanded={modelMenu} onClick={() => { setModelMenu(!modelMenu); setModelInput(session?.modelName ?? settings?.modelName ?? "") }}>
-              <Icon name="chip" size={15}/><span>{modelLabel ?? "选择模型"}</span><Icon name="chevron" size={12}/></button>
+            <button type="button" className="model-button" disabled={locked} aria-label="切换模型"
+              aria-expanded={modelMenu} onClick={() => setModelMenu(!modelMenu)}>
+              <Icon name="chip" size={15}/><span title={modelLabel}>{modelLabel}</span><Icon name="chevron" size={12}/></button>
             {modelMenu && <div className="model-pop" role="group" aria-label="当前对话模型"><h3>当前对话模型</h3>
               <button type="button" onClick={() => changeModel(null)}>跟随默认设置{!session?.providerId && <Icon name="check" size={16}/>}</button>
               <button type="button" onClick={() => changeModel("demo","smith-local")}>本地演示 · Smith Local{session?.providerId === "demo" && <Icon name="check" size={16}/>}</button>
-              {settings?.hasKey ? <div className="model-custom"><label htmlFor="remote-model">指定模型</label><div><input id="remote-model" value={modelInput} onChange={e => setModelInput(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (modelInput.trim()) changeModel("openai-compatible",modelInput.trim()) } }}/>
-                <button type="button" disabled={!modelInput.trim()} onClick={() => changeModel("openai-compatible",modelInput.trim())}>应用</button></div></div>
-                : <button type="button" onClick={() => showPanel("settings")}>连接模型服务<Icon name="diagonal" size={14}/></button>}
+              {settings?.providers.map(item => <div className="model-provider" key={item.id} role="group" aria-label={item.name}>
+                <h4>{item.name}</h4>
+                {item.models.map(model => <button type="button" key={model} aria-label={item.name + " · " + model}
+                  aria-pressed={session?.providerId === item.id && session.modelName === model}
+                  onClick={() => changeModel(item.id, model)}>
+                  <span>{model}</span>{session?.providerId === item.id && session.modelName === model && <Icon name="check" size={16}/>}
+                </button>)}
+              </div>)}
+              <button type="button" onClick={() => showPanel("settings")}>管理提供方<Icon name="diagonal" size={14}/></button>
+              {Boolean(settings?.providers.length) && <p className="model-routing">发送时，会话上下文会发往选中的提供方。</p>}
             </div>}
           </div>
           {live ? <button className="send stop" type="button" aria-label="停止生成" title="停止生成" onClick={() => void chat.stop()}><Icon name="stop" size={16}/></button>
             : <button className="send" type="submit" aria-label="发送消息" title="发送消息" disabled={locked || !draft.trim()}><Icon name="up" size={20}/></button>}
         </div>
       </form>
-      <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : "自带密钥"}</span>
+      <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : provider?.hasKey ? "自带密钥" : "检查提供方设置"}</span>
         <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span></div>
     </div></div></main>
-    {panel === "settings" && host && <SettingsPanel host={host} onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}/>}
+    {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "files" && host && <FilesPanel host={host} onClose={() => setPanel(null)}/>}
     {panel === "chat" && session && host && <ChatSettings host={host} session={session} canDelete={!loading && !live && status?.status === "idle"}
       onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}

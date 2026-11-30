@@ -49,25 +49,58 @@ function expect(condition, message) {
   if (!condition) throw new Error(message)
 }
 
-async function configure(endpoint, model, key, checkIsolation = false) {
+function field(label) {
+  const control = elements("dialog label").find(el => el.innerText.trim() === label)?.querySelector("input,textarea")
+  expect(control, "Missing settings field: " + label)
+  return control
+}
+
+async function addProvider(name, endpoint, key) {
   await click("连接设置")
-  const field = label => {
-    const control = elements("dialog label").find(el => el.innerText.trim() === label)?.querySelector("input")
-    expect(control, "Missing settings field: " + label)
-    return control
-  }
-  await until(() => elements("dialog[open]").length, "Settings did not open")
+  await click("添加提供方")
+  setValue(field("提供方名称"), name)
   setValue(field("API 根地址"), endpoint)
-  setValue(field("默认模型"), model)
-  expect(field("API Key").value === "", "A stored key was filled back into the form")
-  if (checkIsolation) {
-    await click("保存连接设置")
-    await until(() => elements('dialog [role="alert"]').some(el => el.innerText.includes("API Key")),
-      "Changing endpoints without a new key was accepted")
-  }
+  setValue(field("模型列表"), "shared-model\nalternate")
+  expect(field("API Key").value === "", "A stored key was copied to a new provider")
   setValue(field("API Key"), key)
-  await click("保存连接设置")
-  await until(() => !elements("dialog[open]").length, "Settings were not saved")
+  await click("验证并保存")
+  await until(() => button("编辑 " + name), "Provider did not appear in the list")
+  await click("关闭面板")
+}
+
+async function pin(name, model) {
+  await click("切换模型")
+  await click(name + " · " + model)
+  await until(() => !elements(".model-pop").length && button("切换模型")?.innerText.includes(name + " · " + model),
+    "Session model was not selected")
+}
+
+async function expectReply(prompt, service, model) {
+  await send(prompt)
+  await until(() => contains(service + " / " + model + " / " + prompt) && !button("停止生成"),
+    "Unexpected endpoint or model for " + prompt)
+}
+
+async function checkLegacyMigration(api) {
+  // Start another installation on this ephemeral test origin, populated exactly like v0.1.
+  const unload = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }))
+  frame.src = "about:blank"
+  await unload
+  const deletion = indexedDB.deleteDatabase("smith-web")
+  await new Promise((resolve, reject) => {
+    deletion.onsuccess = resolve
+    deletion.onerror = () => reject(deletion.error)
+    deletion.onblocked = () => reject(new Error("Previous page kept its IndexedDB connection open"))
+  })
+  localStorage.clear()
+  const endpoint = api + "/alpha"
+  localStorage.setItem("openai-smith-web-config", JSON.stringify({ endpoint, modelName: "alternate" }))
+  localStorage.setItem("openai-smith-web-key:" + encodeURIComponent(endpoint), "fixture-key-a")
+  await fetch("/legacy-bootstrap", { method: "POST" })
+  frame.style.width = ""
+  frame.src = "/smith-web/"
+  await until(() => button("切换模型")?.innerText.includes("alternate"), "Legacy provider was not restored at startup")
+  await expectReply("legacy migration", "alpha", "alternate")
 }
 
 async function main() {
@@ -82,7 +115,7 @@ async function main() {
   await click("提交回答")
   await until(() => contains("已收到你的回答") && !button("停止生成"), "Local question could not resume")
   await click("新对话")
-  await configure(api + "/alpha", "fixture-a", "fixture-key-a")
+  await addProvider("Alpha", api + "/alpha", "fixture-key-a")
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
   expect(button("停止生成"), "Running model should show a stop control")
@@ -105,15 +138,29 @@ async function main() {
   await click("关闭面板")
   await send("read fixture")
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "Saved file was not readable")
-  await configure(api + "/beta", "fixture-b", "fixture-key-b", true)
-  await click("切换模型")
-  const selection = await until(() => doc().querySelector("#remote-model"), "Per-session model selector unavailable")
-  setValue(selection, "fixture-override")
-  await click("应用")
-  await until(() => button("切换模型")?.innerText.includes("fixture-override"), "Per-session model override was not saved")
+  await pin("Alpha", "shared-model")
+  await addProvider("Beta", api + "/beta", "fixture-key-b")
+  await click("连接设置")
+  expect(button("编辑 Alpha") && button("编辑 Beta"), "Adding a second provider replaced the first")
+  const defaults = elements('select[aria-label="默认模型"]')[0]
+  const option = [...defaults.options].find(item => item.text.trim() === "Beta · shared-model")
+  expect(option, "Shared model of the second provider is missing from default choices")
+  defaults.value = option.value
+  defaults.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }))
+  await until(() => button("编辑 Alpha") && defaults.value === option.value, "Default choice was not applied")
+  await click("编辑 Alpha")
+  expect(field("API Key").value === "", "Settings displayed the stored key")
+  setValue(field("API Key"), "invalid-fixture-key")
+  await click("验证并保存")
+  await until(() => elements('dialog [role="alert"]').length, "An invalid replacement credential was accepted")
+  await click("关闭面板")
   await reload()
-  await send("model fixture")
-  await until(() => contains("Model replied from fixture-override") && !button("停止生成"), "New model selection was not used")
+  await expectReply("pinned after new default", "alpha", "shared-model")
+  await pin("Beta", "shared-model")
+  await expectReply("switch to beta", "beta", "shared-model")
+  await pin("Alpha", "alternate")
+  await reload()
+  await expectReply("switch back to alpha", "alpha", "alternate")
 
   frame.style.width = "390px"
   await until(() => doc().documentElement.clientWidth === 390, "Mobile viewport did not resize")
@@ -124,6 +171,7 @@ async function main() {
   await click("新对话")
   await until(() => contains("从一个任务开始"), "Mobile navigation could not open a fresh conversation")
   expect(!contains("Read back: Hello from Smith"), "Another conversation's file result leaked into the new conversation")
+  await expectReply("follow global default", "beta", "shared-model")
   await click("打开导航")
   await click("提问")
   await until(() => contains("已收到你的回答"), "Sidebar did not reopen the original offline conversation")
@@ -140,6 +188,19 @@ async function main() {
   await click("打开导航")
   await until(() => button("stream fixture"), "Deleting one conversation removed the other")
   expect(!button("已验收演示") && !button("提问"), "Deleted conversation reappeared on reload")
+  await click("stream fixture")
+  frame.style.width = ""
+  await click("连接设置")
+  await click("编辑 Alpha")
+  await click("删除提供方")
+  await click("确认删除")
+  await until(() => button("编辑 Beta") && !button("编辑 Alpha"), "Deletion did not preserve the other provider")
+  await click("关闭面板")
+  await reload()
+  await until(() => button("切换模型")?.innerText.includes("已移除"), "A deleted pinned provider silently changed")
+  await send("removed provider fixture")
+  await until(() => elements('[role="alert"]').length && !button("停止生成"), "Missing provider did not surface an error")
+  await checkLegacyMigration(api)
 }
 
 try {

@@ -172,7 +172,7 @@ export function useChat() {
     } catch (err) { setError(errorText(err)) }
   }
 
-  async function changeModel(provider: "demo" | "openai-compatible" | null, name: string) {
+  async function changeModel(provider: string | null, name: string) {
     if (!host) return
     const target = await getOrCreate(host)
     unwrap(provider ? await host.chats.setModel(target, provider, name) : await host.chats.setModel(target, null))
