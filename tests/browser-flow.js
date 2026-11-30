@@ -57,6 +57,12 @@ function field(label) {
 }
 
 const modelCheckbox = id => elements('dialog input[type="checkbox"]').find(el => el.getAttribute("aria-label") === id)
+function selectSetting(label, value) {
+  const control = elements("dialog select").find(el => el.getAttribute("aria-label") === label)
+  expect(control, "Missing selector: " + label)
+  control.value = value
+  control.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }))
+}
 
 async function choosePreset(value) {
   const select = await until(() => elements('select[aria-label="提供方预设"]')[0], "Provider presets are missing")
@@ -87,11 +93,13 @@ async function addProvider(name, endpoint, key, checkPresets = false) {
   if (checkPresets) {
     expect(field("提供方名称").value === "OpenAI" && field("API 根地址").value === "https://api.openai.com/v1",
       "Default OpenAI preset did not populate the form")
+    expect(elements('select[aria-label="对话协议"]')[0].value === "responses", "OpenAI preset used the wrong protocol")
     setValue(field("API Key"), "unsaved-preset-key")
     await choosePreset("deepseek")
     await until(() => field("提供方名称").value === "DeepSeek" && field("API 根地址").value === "https://api.deepseek.com",
       "DeepSeek preset did not update the service")
     expect(field("API Key").value === "", "Selecting a preset copied a credential to another service")
+    expect(elements('select[aria-label="对话协议"]')[0].value === "chat-completions", "DeepSeek preset used the wrong protocol")
   }
   await choosePreset("custom")
   await until(() => field("API 根地址").value === "", "Custom provider inherited a preset endpoint")
@@ -112,8 +120,17 @@ async function addProvider(name, endpoint, key, checkPresets = false) {
     setValue(field("模型 ID"), "alternate")
     await click("添加模型")
     await until(() => button("移除 alternate"), "A private deployment alias could not be selected")
+    selectSetting("选择模型", "alternate")
+    await click("测试文本生成")
+    await until(() => elements('dialog [role="alert"]').some(el => el.innerText.includes("400") && el.innerText.includes("/chat/completions")),
+      "A rejected model probe did not explain the failing endpoint")
+  } else {
+    selectSetting("对话协议", "responses")
+    field("仅文本（关闭工具）").click()
+    await click("测试文本生成")
+    await until(() => contains("「shared-model」已通过文本生成测试"), "Draft text-generation test failed")
   }
-  await click("验证并保存")
+  await click("验证目录并保存")
   await until(() => button("编辑 " + name), "Provider did not appear in the list")
   await click("关闭面板")
 }
@@ -160,6 +177,9 @@ async function main() {
   await send("提问")
   const question = 'textarea[aria-label="你想在这个工作区里做什么？"]'
   await until(() => elements(question)[0], "New browser could not use the advertised local demo")
+  await click("管理当前对话")
+  expect(elements("dialog button").find(el => name(el) === "清空历史")?.disabled, "Waiting conversation allowed clearing")
+  await click("关闭对话管理")
   await reload()
   setValue(await until(() => elements(question)[0], "Saved question was lost"), "测试浏览器里的问答")
   await click("提交回答")
@@ -192,6 +212,10 @@ async function main() {
   await addProvider("Beta", api + "/beta", "fixture-key-b")
   await click("连接设置")
   expect(button("编辑 Alpha") && button("编辑 Beta"), "Adding a second provider replaced the first")
+  await click("编辑 Beta")
+  expect(field("仅文本（关闭工具）").checked && elements('select[aria-label="对话协议"]')[0].value === "responses",
+    "Reopening settings lost the per-model tools flag or protocol")
+  await click("返回列表")
   const defaults = elements('select[aria-label="默认模型"]')[0]
   expect(![...defaults.options].some(item => item.text.includes("unselected")), "Unselected directory rows appeared in chat defaults")
   const option = [...defaults.options].find(item => item.text.trim() === "Beta · shared-model")
@@ -215,8 +239,9 @@ async function main() {
   await click("返回列表")
   await click("编辑 Alpha")
   setValue(field("API Key"), "invalid-fixture-key")
-  await click("验证并保存")
-  await until(() => elements('dialog [role="alert"]').length, "An invalid replacement credential was accepted")
+  await click("验证目录并保存")
+  await until(() => elements('dialog [role="alert"]').some(el => el.innerText.includes("401") && el.innerText.includes("/models")),
+    "An invalid directory credential did not identify the failing endpoint")
   await click("关闭面板")
   await reload()
   await expectReply("pinned after new default", "alpha", "shared-model")
@@ -243,6 +268,17 @@ async function main() {
   setValue(await until(() => elements("dialog input")[0], "Conversation title cannot be edited"), "已验收演示")
   await click("保存名称")
   await until(() => button("管理当前对话")?.innerText.includes("已验收演示"), "Conversation rename failed")
+  await click("管理当前对话")
+  await click("清空历史")
+  await click("返回")
+  await click("关闭对话管理")
+  expect(contains("已收到你的回答"), "Cancelling cleared the conversation")
+  await click("管理当前对话")
+  await click("清空历史")
+  await click("确认清空")
+  await until(() => contains("从一个任务开始") && !elements("dialog[open]").length, "Clear did not refresh the transcript")
+  await reload()
+  await until(() => contains("从一个任务开始") && button("管理当前对话")?.innerText.includes("已验收演示"), "Clear lost the session after reload")
   await click("管理当前对话")
   await click("删除对话")
   await until(() => contains("永久删除「已验收演示」"), "Delete did not identify the exact conversation")

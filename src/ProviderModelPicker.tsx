@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react"
 import type { DiscoveredModel } from "smith-agent-harness"
 import { Icon } from "./Icons"
 import type { WebHost } from "./host"
+import type { ProviderConnectionInput } from "./model-settings"
 
 interface Props {
   host: WebHost
-  connection: { id?: string; endpoint: string; apiKey: string }
+  connection: ProviderConnectionInput
   canDiscover: boolean
   selected: string[]
   onSelect: (models: string[]) => void

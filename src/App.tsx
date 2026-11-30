@@ -212,8 +212,9 @@ export default function App() {
     </div></div></main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "files" && host && <FilesPanel host={host} onClose={() => setPanel(null)}/>}
-    {panel === "chat" && session && host && <ChatSettings host={host} session={session} canDelete={!loading && !live && status?.status === "idle"}
-      onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}
+    {panel === "chat" && session && host && <ChatSettings host={host} session={session} idle={!loading && !live && status?.status === "idle"}
+      hasMessages={view.history.length > 0} onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}
+      onCleared={() => { chat.select(session.id); void chat.refresh() }}
       onDeleted={() => { choose(null); void chat.refresh() }}/>}
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>

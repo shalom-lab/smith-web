@@ -1,5 +1,6 @@
 import {
-  OpenAICompatibleAdapter, ProviderManager, failure, success, type DiscoveredModel, type EventBus, type IStorage, type ProviderInfo, type ProviderSelection,
+  createOpenAIAdapter, ProviderManager, failure, success, testModel, type DiscoveredModel, type EventBus, type IStorage,
+  type OpenAIProtocol, type ProviderInfo, type ProviderSelection,
   type Result, type SessionOwnership
 } from "smith-agent-harness"
 
@@ -10,10 +11,16 @@ const legacyId = "openai-compatible"
 const catalogLock = "web-provider-settings"
 const channelName = "smith-web-provider-settings"
 
-export interface WebProvider { id: string; name: string; endpoint: string; models: readonly string[]; hasKey: boolean }
+export interface WebProvider {
+  id: string; name: string; endpoint: string; protocol: OpenAIProtocol
+  models: readonly string[]; textOnlyModels: readonly string[]; hasKey: boolean
+}
 export interface WebSettings { providers: WebProvider[]; defaultModel: ProviderSelection | null }
-export interface WebSettingsInput { id?: string; name: string; endpoint: string; models: readonly string[]; apiKey?: string }
-export type ProviderConnectionInput = Pick<WebSettingsInput, "id" | "endpoint" | "apiKey">
+export interface WebSettingsInput {
+  id?: string; name: string; endpoint: string; protocol?: OpenAIProtocol
+  models: readonly string[]; textOnlyModels?: readonly string[]; apiKey?: string
+}
+export type ProviderConnectionInput = Pick<WebSettingsInput, "id" | "endpoint" | "apiKey" | "protocol">
 
 function normalizeEndpoint(input: string): Result<string> {
   try {
@@ -32,13 +39,16 @@ function keySlot(id: string, endpoint: string) {
   return id + "-smith-web-key-" + encodeURIComponent(endpoint)
 }
 
-function readCatalog(endpoint: string, key: string, signal: AbortSignal) {
-  return new OpenAICompatibleAdapter({ baseUrl: endpoint, getApiKey: () => key, timeoutMs: 15_000 }).listModels(signal)
+export function webAdapter(baseUrl: string, protocol: OpenAIProtocol | undefined,
+  getApiKey: (signal: AbortSignal) => string | Promise<string>, timeoutMs?: number) {
+  return createOpenAIAdapter({ baseUrl, getApiKey, timeoutMs,
+    fetch: (url, init) => fetch(url, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" })
+  }, protocol)
 }
 
 async function probe(provider: ProviderInfo, key: string | undefined, signal: AbortSignal): Promise<Result<void>> {
   if (!key) return failure("请填写 API Key", 401)
-  const catalog = await readCatalog(provider.baseUrl, key, signal)
+  const catalog = await webAdapter(provider.baseUrl, provider.protocol, () => key, 15_000).listModels(signal)
   return catalog.ok ? success(undefined) : catalog
 }
 
@@ -128,18 +138,28 @@ export class BrowserModelSettings {
     return success(key)
   }
 
-  async discover(input: ProviderConnectionInput, signal: AbortSignal): Promise<Result<DiscoveredModel[]>> {
+  private async draftAdapter(input: ProviderConnectionInput, signal: AbortSignal, timeoutMs: number) {
     const endpoint = normalizeEndpoint(input.endpoint)
     if (!endpoint.ok) return endpoint
     // Snapshot credentials under the same lock as save/remove, then release it before contacting the provider.
     const key = await this.owner.runExclusive(catalogLock, async () => {
-      if (signal.aborted) return failure("获取模型已取消")
+      if (signal.aborted) return failure("请求已取消")
       const existing = input.id ? await this.manager.get(input.id) : success(null)
       if (!existing.ok) return existing
       if (input.id && !existing.data) return failure("此提供方已删除，请重新添加。", 404)
       return this.connectionKey(endpoint.data, input.apiKey, existing.data)
     })
-    return key.ok ? readCatalog(endpoint.data, key.data, signal) : key
+    return key.ok ? success(webAdapter(endpoint.data, input.protocol, () => key.data, timeoutMs)) : key
+  }
+
+  async discover(input: ProviderConnectionInput, signal: AbortSignal): Promise<Result<DiscoveredModel[]>> {
+    const adapter = await this.draftAdapter(input, signal, 15_000)
+    return adapter.ok ? adapter.data.listModels(signal) : adapter
+  }
+
+  async test(input: ProviderConnectionInput, modelName: string, signal: AbortSignal): Promise<Result<void>> {
+    const adapter = await this.draftAdapter(input, signal, 60_000)
+    return adapter.ok ? testModel({ adapter: adapter.data, model: { providerId: input.id ?? "draft", modelName } }, signal) : adapter
   }
 
   credential(id: string, endpoint: string, signal: AbortSignal) {
@@ -148,7 +168,8 @@ export class BrowserModelSettings {
   }
 
   private view(info: ProviderInfo): WebProvider {
-    return { id: info.id, name: info.name, models: info.models, endpoint: info.baseUrl, hasKey: Boolean(this.key(info.id, info.baseUrl)) }
+    return { id: info.id, name: info.name, models: info.models, textOnlyModels: info.textOnlyModels, endpoint: info.baseUrl, protocol: info.protocol,
+      hasKey: Boolean(this.key(info.id, info.baseUrl)) }
   }
 
   private async updateSnapshot(): Promise<Result<void>> {
@@ -205,20 +226,22 @@ export class BrowserModelSettings {
       const oldKey = this.storage.getItem(slot)
       // Only the validation instance sees the candidate. Existing chats retain their published credential
       // during the probe. The catalog lock covers publication and rollback across all browser tabs.
+      let catalogFailure: Extract<Result<void>, { ok: false }> | undefined
       const writer = new ProviderManager(this.store, async () => success(key), async (config, secret, signal) => {
         const tested = await probe(config, secret, signal)
         if (tested.ok) {
           signal.throwIfAborted()
           this.storage.setItem(slot, key)
-        }
+        } else catalogFailure = tested
         return tested
       }, this.owner)
-      const saved = await writer.saveAfterTest({ id, name, baseUrl: endpoint.data, models, credentialRef: slot },
+      const saved = await writer.saveAfterTest({ id, name, baseUrl: endpoint.data, protocol: input.protocol, models,
+        textOnlyModels: input.textOnlyModels, credentialRef: slot },
         AbortSignal.timeout(15_000))
       if (!saved.ok) {
         if (oldKey === null) this.storage.removeItem(slot)
         else this.storage.setItem(slot, oldKey)
-        return failure("无法验证模型服务。请检查 API 根地址、API Key、跨域设置及 /models 响应。", saved.code)
+        return catalogFailure ?? saved
       }
       if (previous && previous.baseUrl !== endpoint.data) this.storage.removeItem(keySlot(id, previous.baseUrl))
       if (before.data.length === 0) {

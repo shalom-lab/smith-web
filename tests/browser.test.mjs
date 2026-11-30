@@ -35,6 +35,7 @@ async function readBody(req) {
   for await (const chunk of req) body += chunk
   return body
 }
+const wireMessages = body => body.input ?? body.messages
 
 test("Smith Web restores chats and approvals, migrates old settings and routes each provider to its own endpoint", async () => {
   const executable = await findChromium()
@@ -66,7 +67,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.end(JSON.stringify({ data: [{ id: "stale-model" }] }))
         return
       }
-      const route = /^\/(alpha|beta)\/(models|chat\/completions)$/.exec(req.url)
+      const route = /^\/(alpha|beta)\/(models|chat\/completions|responses)$/.exec(req.url)
       if (!route) { res.writeHead(404).end(); return }
       const [, service, resource] = route
       const key = req.headers.authorization
@@ -81,14 +82,37 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         ] }))
         return
       }
-      if (req.method !== "POST" || resource !== "chat/completions") {
+      if (req.method !== "POST" || resource !== (service === "alpha" ? "chat/completions" : "responses")) {
         res.writeHead(404).end()
         return
       }
       const body = JSON.parse(await readBody(req))
       requests.push({ service, key, body })
       assert.equal(key, credentials[service], "A chat was sent with a credential belonging to a different endpoint")
-      const prompt = body.messages.findLast(item => item.role === "user")?.content
+      const prompt = wireMessages(body).findLast(item => item.role === "user")?.content
+      if (!body.stream) {
+        assert.equal(prompt, "Reply with OK.")
+        assert.equal(wireMessages(body).length, 1)
+        assert.equal(body.tools, undefined)
+        if (service === "alpha") {
+          res.writeHead(400, { "Content-Type": "application/json" })
+          res.end(JSON.stringify({ error: { code: "unsupported_parameter", param: "model" } }))
+          return
+        }
+      }
+      if (resource === "responses") {
+        assert.equal(body.tools, undefined, "A text-only model was sent tools")
+        const text = service + " / " + body.model + " / " + prompt
+        const response = { status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }] }
+        if (body.stream) {
+          res.writeHead(200, { "Content-Type": "text/event-stream" })
+          res.end("data: " + JSON.stringify({ type: "response.completed", response }) + "\n\n")
+        } else {
+          res.writeHead(200, { "Content-Type": "application/json" })
+          res.end(JSON.stringify(response))
+        }
+        return
+      }
       const last = body.messages.at(-1)
       const completedCall = last.role === "tool" ? body.messages
         .flatMap(message => message.tool_calls ?? []).findLast(call => call.id === last.tool_call_id) : undefined
@@ -177,14 +201,14 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
     const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Browser test timed out")), 90_000) })
     await Promise.race([completed.promise, exited, timeout])
     assert.ok(requests.length >= 6)
-    assert.ok(requests.every(req => req.body.stream === true))
+    assert.equal(requests.filter(req => !req.body.stream).length, 2, "Saving the provider triggered an extra generation")
     assert.ok(probes.some(probe => probe.service === "alpha" && probe.key === credentials.alpha))
     assert.ok(probes.some(probe => probe.service === "beta" && probe.key === credentials.beta))
     assert.ok(probes.some(probe => probe.service === "alpha" && probe.key === "Bearer invalid-fixture-key"))
     assert.ok(probes.every(probe => probe.key === credentials[probe.service] ||
       (probe.service === "alpha" && probe.key === "Bearer invalid-fixture-key")), "A probe used another service's key")
     const selected = prompt => {
-      const matches = requests.filter(({ body }) => body.messages.findLast(msg => msg.role === "user")?.content === prompt)
+      const matches = requests.filter(({ body }) => wireMessages(body).findLast(msg => msg.role === "user")?.content === prompt)
       assert.equal(matches.length, 1, prompt)
       return matches[0]
     }
@@ -199,11 +223,11 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
       assert.equal(actual, service, prompt)
       assert.equal(body.model, model, prompt)
     }
-    assert.ok(selected("switch to beta").body.messages.some(msg => msg.content === "stream fixture"), "switch lost early history")
+    assert.ok(wireMessages(selected("switch to beta").body).some(msg => msg.content === "stream fixture"), "switch lost early history")
     assert.ok(selected("switch back to alpha").body.messages.some(msg => msg.content === "beta / shared-model / switch to beta"),
       "switching back lost the other provider's answer")
-    assert.ok(!selected("follow global default").body.messages.some(msg => msg.content === "stream fixture"), "new chat included another chat's history")
-    assert.ok(!requests.some(req => req.body.messages.some(msg => msg.content === "removed provider fixture")),
+    assert.ok(!wireMessages(selected("follow global default").body).some(msg => msg.content === "stream fixture"), "new chat included another chat's history")
+    assert.ok(!requests.some(req => wireMessages(req.body).some(msg => msg.content === "removed provider fixture")),
       "Deleting a pinned provider rerouted its conversation to another endpoint")
   } finally {
     clearTimeout(timer)

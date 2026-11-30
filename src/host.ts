@@ -1,12 +1,12 @@
 import {
-  BrowserOwnership, ChatSessionManager, DiagnosticLogger, EventBus, IndexedDBStorage, OpenAICompatibleAdapter,
+  BrowserOwnership, ChatSessionManager, DiagnosticLogger, EventBus, IndexedDBStorage,
   PlanStore, PromptManager, SessionHistoryReader, SessionNotes, Smith, StorageWorkspaceFiles, StoredLogs,
   StoredSessions, registerDiagnosticsTool, registerFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, success,
   type Grant, type ModelBinding, type Result
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
-import { BrowserModelSettings, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
+import { BrowserModelSettings, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
@@ -27,12 +27,9 @@ function unwrap<T>(result: Result<T>): T {
 function remoteModel(settings: BrowserModelSettings, provider: WebProvider, modelName: string): ModelBinding {
   return {
     model: { providerId: provider.id, modelName },
-    budget, supportsTools: true,
-    adapter: new OpenAICompatibleAdapter({
-      baseUrl: provider.endpoint,
-      getApiKey: async signal => unwrap(await settings.credential(provider.id, provider.endpoint, signal)),
-      fetch: (url, init) => fetch(url, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" })
-    })
+    budget, supportsTools: !provider.textOnlyModels.includes(modelName),
+    adapter: webAdapter(provider.endpoint, provider.protocol,
+      async signal => unwrap(await settings.credential(provider.id, provider.endpoint, signal)))
   }
 }
 
@@ -103,6 +100,7 @@ export async function openWebHost() {
       settings: models.read,
       subscribeSettings: models.subscribe,
       discoverModels: (input: ProviderConnectionInput, signal: AbortSignal) => models.discover(input, signal),
+      testModel: (input: ProviderConnectionInput, modelName: string, signal: AbortSignal) => models.test(input, modelName, signal),
       saveProvider: (input: WebSettingsInput) => models.save(input),
       setDefaultModel: (id: string, model: string) => models.setDefault(id, model),
       clearKey: (id: string) => models.clearKey(id),
