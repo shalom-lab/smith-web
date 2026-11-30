@@ -50,19 +50,69 @@ function expect(condition, message) {
 }
 
 function field(label) {
-  const control = elements("dialog label").find(el => el.innerText.trim() === label)?.querySelector("input,textarea")
+  const control = elements("dialog input,dialog textarea").find(el => el.getAttribute("aria-label") === label ||
+    [...el.labels].some(item => item.innerText.trim() === label))
   expect(control, "Missing settings field: " + label)
   return control
 }
 
-async function addProvider(name, endpoint, key) {
+const modelCheckbox = id => elements('dialog input[type="checkbox"]').find(el => el.getAttribute("aria-label") === id)
+
+async function choosePreset(value) {
+  const select = await until(() => elements('select[aria-label="提供方预设"]')[0], "Provider presets are missing")
+  select.value = value
+  select.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }))
+  await until(() => select.value === value, "Provider preset did not change")
+}
+
+async function discardPendingDiscovery(endpoint) {
+  setValue(field("提供方名称"), "草稿")
+  setValue(field("API 根地址"), endpoint)
+  setValue(field("API Key"), "draft-only-key")
+  await click("获取模型")
+  // The server acknowledges receiving the request before we cancel the draft.
+  await fetch("/catalog-started")
+  await click("返回列表")
+  await fetch("/release-catalog", { method: "POST" })
+  expect(!button("编辑 草稿"), "Fetching a catalog saved a provider without confirmation")
+  expect(!Object.values(localStorage).includes("draft-only-key"), "A cancelled discovery persisted its API key")
+  await click("添加提供方")
+  await choosePreset("custom")
+  expect(!modelCheckbox("stale-model"), "An earlier response populated a different draft")
+}
+
+async function addProvider(name, endpoint, key, checkPresets = false) {
   await click("连接设置")
   await click("添加提供方")
+  if (checkPresets) {
+    expect(field("提供方名称").value === "OpenAI" && field("API 根地址").value === "https://api.openai.com/v1",
+      "Default OpenAI preset did not populate the form")
+    setValue(field("API Key"), "unsaved-preset-key")
+    await choosePreset("deepseek")
+    await until(() => field("提供方名称").value === "DeepSeek" && field("API 根地址").value === "https://api.deepseek.com",
+      "DeepSeek preset did not update the service")
+    expect(field("API Key").value === "", "Selecting a preset copied a credential to another service")
+  }
+  await choosePreset("custom")
+  await until(() => field("API 根地址").value === "", "Custom provider inherited a preset endpoint")
+  if (checkPresets) await discardPendingDiscovery(new URL("../delayed", endpoint).href)
   setValue(field("提供方名称"), name)
   setValue(field("API 根地址"), endpoint)
-  setValue(field("模型列表"), "shared-model\nalternate")
   expect(field("API Key").value === "", "A stored key was copied to a new provider")
   setValue(field("API Key"), key)
+  await click("获取模型")
+  await until(() => modelCheckbox("shared-model") && modelCheckbox("unselected"), "Remote model directory did not appear")
+  expect(!modelCheckbox("shared-model").checked && !modelCheckbox("unselected").checked, "All models were preselected")
+  setValue(field("搜索模型"), "Workspace")
+  await until(() => modelCheckbox("shared-model") && !modelCheckbox("unselected"), "Search failed to match provider display names")
+  modelCheckbox("shared-model").click()
+  await until(() => modelCheckbox("shared-model")?.checked, "Discovered model selection was lost")
+  if (name === "Alpha") {
+    await click("手动添加模型")
+    setValue(field("模型 ID"), "alternate")
+    await click("添加模型")
+    await until(() => button("移除 alternate"), "A private deployment alias could not be selected")
+  }
   await click("验证并保存")
   await until(() => button("编辑 " + name), "Provider did not appear in the list")
   await click("关闭面板")
@@ -115,7 +165,7 @@ async function main() {
   await click("提交回答")
   await until(() => contains("已收到你的回答") && !button("停止生成"), "Local question could not resume")
   await click("新对话")
-  await addProvider("Alpha", api + "/alpha", "fixture-key-a")
+  await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
   expect(button("停止生成"), "Running model should show a stop control")
@@ -143,6 +193,7 @@ async function main() {
   await click("连接设置")
   expect(button("编辑 Alpha") && button("编辑 Beta"), "Adding a second provider replaced the first")
   const defaults = elements('select[aria-label="默认模型"]')[0]
+  expect(![...defaults.options].some(item => item.text.includes("unselected")), "Unselected directory rows appeared in chat defaults")
   const option = [...defaults.options].find(item => item.text.trim() === "Beta · shared-model")
   expect(option, "Shared model of the second provider is missing from default choices")
   defaults.value = option.value
@@ -150,6 +201,19 @@ async function main() {
   await until(() => button("编辑 Alpha") && defaults.value === option.value, "Default choice was not applied")
   await click("编辑 Alpha")
   expect(field("API Key").value === "", "Settings displayed the stored key")
+  expect(button("移除 shared-model") && button("移除 alternate"), "Editing a provider dropped its existing selections")
+  await click("获取模型")
+  await until(() => modelCheckbox("shared-model")?.checked, "Fetching an updated catalog lost the saved selection")
+  expect(button("移除 alternate"), "Refreshing the directory discarded a manual alias")
+  modelCheckbox("unselected").click()
+  await until(() => button("移除 unselected"), "Could not edit the local draft")
+  await click("返回列表")
+  await click("编辑 Alpha")
+  expect(!button("移除 unselected"), "Cancelling a draft published a model selection")
+  setValue(field("API 根地址"), api + "/beta")
+  await until(() => !button("获取模型") && !button("移除 shared-model"), "Changing endpoint retained the old credential or selections")
+  await click("返回列表")
+  await click("编辑 Alpha")
   setValue(field("API Key"), "invalid-fixture-key")
   await click("验证并保存")
   await until(() => elements('dialog [role="alert"]').length, "An invalid replacement credential was accepted")

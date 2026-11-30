@@ -43,6 +43,8 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
   const profile = await mkdtemp(join(temporary, "smith-web-test-"))
   const completed = Promise.withResolvers()
   const continueStream = Promise.withResolvers()
+  const catalogStarted = Promise.withResolvers()
+  const releaseCatalog = Promise.withResolvers()
   const requests = []
   const probes = []
   const credentials = { alpha: "Bearer fixture-key-a", beta: "Bearer fixture-key-b" }
@@ -56,6 +58,14 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
       res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type")
       res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
       if (req.method === "OPTIONS") { res.writeHead(204).end(); return }
+      if (req.method === "GET" && req.url === "/delayed/models") {
+        assert.equal(req.headers.authorization, "Bearer draft-only-key")
+        catalogStarted.resolve()
+        await releaseCatalog.promise
+        res.setHeader("Content-Type", "application/json")
+        res.end(JSON.stringify({ data: [{ id: "stale-model" }] }))
+        return
+      }
       const route = /^\/(alpha|beta)\/(models|chat\/completions)$/.exec(req.url)
       if (!route) { res.writeHead(404).end(); return }
       const [, service, resource] = route
@@ -65,7 +75,10 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         probes.push({ service, key })
         if (key !== credentials[service]) { res.writeHead(401).end(); return }
         res.setHeader("Content-Type", "application/json")
-        res.end(JSON.stringify({ object: "list", data: ["shared-model", "alternate"].map(id => ({ id, object: "model" })) }))
+        res.end(JSON.stringify({ object: "list", data: [
+          { id: "unselected", object: "model", name: "Directory only" },
+          { id: "shared-model", object: "model", display_name: "Shared Workspace" }
+        ] }))
         return
       }
       if (req.method !== "POST" || resource !== "chat/completions") {
@@ -126,6 +139,12 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.end(await readFile(new URL("./browser-flow.js", import.meta.url)))
       } else if (path === "/api-origin") {
         res.end(apiOrigin)
+      } else if (path === "/catalog-started") {
+        await catalogStarted.promise
+        res.end()
+      } else if (req.method === "POST" && path === "/release-catalog") {
+        releaseCatalog.resolve()
+        res.end()
       } else if (req.method === "POST" && path === "/continue") {
         continueStream.resolve()
         res.end()
@@ -189,6 +208,8 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
   } finally {
     clearTimeout(timer)
     continueStream.resolve()
+    releaseCatalog.resolve()
+    catalogStarted.resolve()
     browser?.kill()
     await closed?.catch(() => {})
     for (const server of [site, api]) { server.closeAllConnections(); server.close() }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { MAX_WORKSPACE_BYTES, type Result } from "smith-agent-harness"
+import { MAX_WORKSPACE_BYTES, OPENAI_COMPATIBLE_PRESETS, type Result } from "smith-agent-harness"
 import { Icon, type IconName } from "./Icons"
 import type { WebHost } from "./host"
+import { ProviderModelPicker } from "./ProviderModelPicker"
 import "./Panels.css"
 
 interface PanelProps { host: WebHost; onClose: () => void }
@@ -35,10 +36,12 @@ type Provider = ModelSettings["providers"][number]
 
 interface ProviderDraft {
   id?: string
+  preset: string
   name: string
   endpoint: string
-  models: string
+  models: string[]
   apiKey: string
+  catalogVersion: number
 }
 
 export function SettingsPanel({ host, settings, onClose }: PanelProps & { settings: ModelSettings }) {
@@ -51,9 +54,10 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
   const selected = settings.defaultModel
 
   function edit(provider?: Provider) {
+    const preset = provider ? OPENAI_COMPATIBLE_PRESETS.find(item => item.baseUrl === provider.endpoint) : OPENAI_COMPATIBLE_PRESETS[0]
     setDraft({
-      id: provider?.id, name: provider?.name ?? "", endpoint: provider?.endpoint ?? "",
-      models: provider?.models.join("\n") ?? "", apiKey: ""
+      id: provider?.id, preset: preset?.id ?? "custom", name: provider?.name ?? preset?.name ?? "",
+      endpoint: provider?.endpoint ?? preset?.baseUrl ?? "", models: [...(provider?.models ?? [])], apiKey: "", catalogVersion: 0
     })
     setConfirm(null); setError(""); setNotice("")
   }
@@ -68,31 +72,48 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
     } catch { setError("更新提供方设置失败，请重试。") }
     finally { setBusy(false) }
   }
-  const field = (key: keyof Omit<ProviderDraft, "id">, value: string) =>
-    setDraft(current => current && { ...current, [key]: value })
+  function choosePreset(id: string) {
+    const preset = OPENAI_COMPATIBLE_PRESETS.find(item => item.id === id)
+    setDraft(current => current && { ...current, preset: id, name: preset?.name ?? "", endpoint: preset?.baseUrl ?? "",
+      apiKey: "", models: [], catalogVersion: current.catalogVersion + 1 })
+    setError(""); setNotice(""); setConfirm(null)
+  }
+  function changeEndpoint(endpoint: string) {
+    setDraft(current => current && { ...current, endpoint, apiKey: "", models: [], catalogVersion: current.catalogVersion + 1 })
+    setError("")
+  }
+  function changeKey(apiKey: string) {
+    setDraft(current => current && { ...current, apiKey, catalogVersion: current.catalogVersion + 1 })
+    setError("")
+  }
 
   return <Drawer title={draft ? (draft.id ? "编辑提供方" : "添加提供方") : "模型提供方"} icon="settings" onClose={() => { if (!busy) onClose() }}>
     <div className="sw-panel-body">
       {draft ? <form className="sw-provider-form" onSubmit={event => {
         event.preventDefault()
         if (busy) return
-        const models = draft.models.split(/\r?\n/).map(model => model.trim()).filter(Boolean)
-        void apply(() => host.saveProvider({ id: draft.id, name: draft.name, endpoint: draft.endpoint, models, apiKey: draft.apiKey }),
+        if (!draft.models.length) return
+        void apply(() => host.saveProvider({ id: draft.id, name: draft.name, endpoint: draft.endpoint, models: draft.models, apiKey: draft.apiKey }),
           "提供方已保存。", back)
       }}>
-        <label className="sw-field">提供方名称<input autoFocus required value={draft.name} disabled={busy} autoComplete="off"
-          placeholder="例如 OpenAI" onChange={event => field("name", event.target.value)}/></label>
-        <label className="sw-field">API 根地址<input type="url" required value={draft.endpoint} disabled={busy}
-          autoComplete="off" spellCheck={false} placeholder="https://api.openai.com/v1" onChange={event => field("endpoint", event.target.value)}/></label>
+        <label className="sw-field">提供方预设<select autoFocus aria-label="提供方预设" disabled={busy} value={draft.preset}
+          onChange={event => choosePreset(event.target.value)}>
+          {OPENAI_COMPATIBLE_PRESETS.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <option value="custom">自定义兼容服务</option></select></label>
+        <label className="sw-field">提供方名称<input required value={draft.name} disabled={busy} autoComplete="off"
+          placeholder="例如 工作账号" onChange={event => setDraft({ ...draft, name: event.target.value })}/></label>
+        <label className="sw-field">API 根地址<input type="url" required value={draft.endpoint} disabled={busy} readOnly={draft.preset !== "custom"}
+          autoComplete="off" spellCheck={false} placeholder="https://example.com/v1" onChange={event => changeEndpoint(event.target.value)}/></label>
         {existing && existing.endpoint !== draft.endpoint.trim() && <small className="sw-help">
           更换地址后，使用「{existing.name}」的会话将连接到新地址。请填写该地址的密钥。</small>}
-        <label className="sw-field">模型列表<textarea required rows={3} value={draft.models} disabled={busy}
-          spellCheck={false} placeholder="每行填写一个模型 ID" onChange={event => field("models", event.target.value)}/></label>
         <label className="sw-field">API Key<input type="password" value={draft.apiKey} disabled={busy} autoComplete="off" spellCheck={false}
           placeholder={existing?.hasKey && existing.endpoint === draft.endpoint.trim() ? "已保存，留空沿用" : "输入此服务的密钥"}
-          onChange={event => field("apiKey", event.target.value)}/></label>
-        <small className="sw-help">保存时会向上方地址请求模型列表以验证连接。密钥保存在此浏览器。</small>
-        <div className="sw-provider-buttons"><button type="submit" className="sw-primary" disabled={busy || !!confirm}>
+          onChange={event => changeKey(event.target.value)}/></label>
+        <small className="sw-help">密钥保存在此浏览器。获取模型或保存时会请求此服务的模型目录。</small>
+        <ProviderModelPicker key={draft.catalogVersion} host={host} connection={{ id: draft.id, endpoint: draft.endpoint, apiKey: draft.apiKey }}
+          selected={draft.models} onSelect={models => setDraft(current => current && { ...current, models })}
+          disabled={busy} canDiscover={!!draft.endpoint.trim() && (!!draft.apiKey.trim() || (!!existing?.hasKey && existing.endpoint === draft.endpoint.trim()))}/>
+        <div className="sw-provider-buttons"><button type="submit" className="sw-primary" disabled={busy || !!confirm || !draft.models.length}>
           <Icon name="check" size={16}/>{busy ? "正在处理…" : "验证并保存"}</button>
           <button type="button" className="sw-secondary" disabled={busy} onClick={back}>返回列表</button></div>
         {existing && (confirm ? <div className="sw-confirm">
@@ -101,7 +122,7 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
           <button type="button" className="sw-secondary" disabled={busy} onClick={() => setConfirm(null)}>取消</button>
           <button type="button" className="sw-danger" disabled={busy} onClick={() => {
             if (confirm === "remove") void apply(() => host.removeProvider(existing.id), "提供方已删除。", back)
-            else void apply(() => host.clearKey(existing.id), "密钥已清除。", () => { field("apiKey", ""); setConfirm(null) })
+            else void apply(() => host.clearKey(existing.id), "密钥已清除。", () => { changeKey(""); setConfirm(null) })
           }}>{confirm === "remove" ? "确认删除" : "确认清除"}</button></div> :
           <div className="sw-provider-management">
             {existing.hasKey && <button type="button" className="sw-link" disabled={busy}

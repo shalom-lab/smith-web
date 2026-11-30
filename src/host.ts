@@ -6,7 +6,7 @@ import {
   type Grant, type ModelBinding, type Result
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
-import { BrowserModelSettings, type WebProvider, type WebSettingsInput } from "./model-settings"
+import { BrowserModelSettings, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
@@ -102,6 +102,7 @@ export async function openWebHost() {
       listFiles: () => files.listPaths(new AbortController().signal),
       settings: models.read,
       subscribeSettings: models.subscribe,
+      discoverModels: (input: ProviderConnectionInput, signal: AbortSignal) => models.discover(input, signal),
       saveProvider: (input: WebSettingsInput) => models.save(input),
       setDefaultModel: (id: string, model: string) => models.setDefault(id, model),
       clearKey: (id: string) => models.clearKey(id),

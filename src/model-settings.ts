@@ -1,5 +1,5 @@
 import {
-  ProviderManager, failure, success, type EventBus, type IStorage, type ProviderInfo, type ProviderSelection,
+  OpenAICompatibleAdapter, ProviderManager, failure, success, type DiscoveredModel, type EventBus, type IStorage, type ProviderInfo, type ProviderSelection,
   type Result, type SessionOwnership
 } from "smith-agent-harness"
 
@@ -13,6 +13,7 @@ const channelName = "smith-web-provider-settings"
 export interface WebProvider { id: string; name: string; endpoint: string; models: readonly string[]; hasKey: boolean }
 export interface WebSettings { providers: WebProvider[]; defaultModel: ProviderSelection | null }
 export interface WebSettingsInput { id?: string; name: string; endpoint: string; models: readonly string[]; apiKey?: string }
+export type ProviderConnectionInput = Pick<WebSettingsInput, "id" | "endpoint" | "apiKey">
 
 function normalizeEndpoint(input: string): Result<string> {
   try {
@@ -31,17 +32,14 @@ function keySlot(id: string, endpoint: string) {
   return id + "-smith-web-key-" + encodeURIComponent(endpoint)
 }
 
+function readCatalog(endpoint: string, key: string, signal: AbortSignal) {
+  return new OpenAICompatibleAdapter({ baseUrl: endpoint, getApiKey: () => key, timeoutMs: 15_000 }).listModels(signal)
+}
+
 async function probe(provider: ProviderInfo, key: string | undefined, signal: AbortSignal): Promise<Result<void>> {
   if (!key) return failure("请填写 API Key", 401)
-  const response = await fetch(provider.baseUrl + "/models", {
-    headers: { Authorization: "Bearer " + key }, signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer"
-  })
-  if (!response.ok) return failure("模型目录请求失败", response.status)
-  const content: unknown = await response.json()
-  if (!content || typeof content !== "object" || !("data" in content) || !Array.isArray(content.data) ||
-    !content.data.every(item => item && typeof item.id === "string" && item.id.trim()))
-    return failure("模型目录格式无效", 422)
-  return success(undefined)
+  const catalog = await readCatalog(provider.baseUrl, key, signal)
+  return catalog.ok ? success(undefined) : catalog
 }
 
 /** Smith owns the provider catalog; browser credentials are bound to one provider and its exact API root. */
@@ -123,6 +121,27 @@ export class BrowserModelSettings {
 
   private key(id: string, endpoint: string) { return this.storage.getItem(keySlot(id, endpoint))?.trim() || undefined }
 
+  /** A saved secret can only be reused for the same saved provider and the same normalized endpoint. */
+  private connectionKey(endpoint: string, typed: string | undefined, existing: ProviderInfo | null): Result<string> {
+    const key = typed?.trim() || (existing?.baseUrl === endpoint ? this.key(existing.id, endpoint) : undefined)
+    if (!key || !/^[\x21-\x7e]+$/.test(key)) return failure("请为此提供方的 API 根地址填写有效的 API Key。")
+    return success(key)
+  }
+
+  async discover(input: ProviderConnectionInput, signal: AbortSignal): Promise<Result<DiscoveredModel[]>> {
+    const endpoint = normalizeEndpoint(input.endpoint)
+    if (!endpoint.ok) return endpoint
+    // Snapshot credentials under the same lock as save/remove, then release it before contacting the provider.
+    const key = await this.owner.runExclusive(catalogLock, async () => {
+      if (signal.aborted) return failure("获取模型已取消")
+      const existing = input.id ? await this.manager.get(input.id) : success(null)
+      if (!existing.ok) return existing
+      if (input.id && !existing.data) return failure("此提供方已删除，请重新添加。", 404)
+      return this.connectionKey(endpoint.data, input.apiKey, existing.data)
+    })
+    return key.ok ? readCatalog(endpoint.data, key.data, signal) : key
+  }
+
   credential(id: string, endpoint: string, signal: AbortSignal) {
     return this.manager.connect(id, async (config, key) =>
       config.baseUrl === endpoint && key ? success(key) : failure("模型服务或凭据已变更", 409), signal)
@@ -176,8 +195,9 @@ export class BrowserModelSettings {
       if (input.id && !existing.data) return failure("此提供方已删除，请重新添加。", 404)
       const previous = existing.data
       const slot = keySlot(id, endpoint.data)
-      const key = input.apiKey?.trim() || (previous?.baseUrl === endpoint.data ? this.key(id, endpoint.data) : undefined)
-      if (!key || !/^[\x21-\x7e]+$/.test(key)) return failure("请为此提供方的 API 根地址填写有效的 API Key。")
+      const credential = this.connectionKey(endpoint.data, input.apiKey, previous)
+      if (!credential.ok) return credential
+      const key = credential.data
       const before = await this.manager.list()
       if (!before.ok) return before
       if (before.data.some(item => item.id !== id && item.name.toLowerCase() === name.toLowerCase()))

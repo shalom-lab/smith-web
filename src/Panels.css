@@ -52,4 +52,25 @@
 .sw-provider-buttons .sw-primary { flex: 1 }
 .sw-provider-management { justify-content: space-between; border-top: 1px solid #d6dacd; padding-top: 15px }
 .sw-provider-management .sw-link { margin: 0; font-size: 12px }
+.sw-field input:read-only { background: #eff1e9; color: #46513b }
+.sw-picker { min-width: 0; margin: 0; border: 1px solid #cbd2bf; border-radius: 10px; padding: 12px; display: grid; gap: 12px }
+.sw-picker legend { padding-inline: 4px; font-size: 13px; font-weight: 650 }
+.sw-picker > .sw-secondary { justify-self: start }
+.sw-model-chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0 }
+.sw-model-chips li { max-width: 100% }
+.sw-model-chips button { display: flex; align-items: center; gap: 5px; max-width: 100%; background: #e9efdc; color: #304124; border: 1px solid #cad6b6; border-radius: 6px; padding: 4px 6px }
+.sw-model-chips button span { font: 12px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere }
+.sw-model-chips button svg { flex-shrink: 0 }
+.sw-catalog { overflow: auto; max-height: 190px; background: #fff; border: 1px solid #d4dbca; border-radius: 6px }
+.sw-catalog label { display: flex; align-items: center; gap: 9px; padding: 8px 10px; font-size: 13px; cursor: pointer; overflow-wrap: anywhere }
+.sw-catalog label + label { border-top: 1px solid #edf0e6 }
+.sw-catalog label:hover { background: #f1f5e9 }
+.sw-catalog input { flex-shrink: 0; accent-color: #51762f }
+.sw-catalog small { display: block; color: #58664c; font: 11px/1.5 ui-monospace, Consolas, monospace }
+.sw-catalog p, .sw-picker-hint { font-size: 13px; color: #58664c; margin: 0 }
+.sw-catalog p { padding: 10px }
+.sw-drawer .sw-picker-toggle { width: fit-content; display: flex; align-items: center; gap: 5px; background: none; border: 0; padding: 4px 0; color: #486337; font-size: 13px }
+.sw-manual-model { display: flex; align-items: end; gap: 8px }
+.sw-manual-model label { flex: 1; min-width: 0 }
+.sw-manual-model button { flex-shrink: 0; min-height: 43px }
 @media (max-width: 500px) { .sw-panel-header { padding: 16px 18px } .sw-panel-body { padding: 20px 18px } }
