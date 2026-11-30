@@ -1,0 +1,43 @@
+.sw-drawer {
+  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(460px, 100vw); max-width: 100vw;
+  height: 100dvh; max-height: none; padding: 0; background: #f8f9f4; color: #20251d;
+  border: 0; border-left: 1px solid #cdd2c6; box-shadow: -14px 0 60px #17200f23;
+}
+.sw-drawer::backdrop { background: #1420105c }
+.sw-drawer, .sw-drawer * { box-sizing: border-box }
+.sw-panel-header, .sw-actions, .sw-primary, .sw-secondary { display: flex; align-items: center; gap: .55rem }
+.sw-panel-header { position: sticky; top: 0; z-index: 1; padding: 22px 26px; background: #f8f9f4; border-bottom: 1px solid #d6dacd }
+.sw-panel-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #e4eacf }
+.sw-panel-header h2 { margin: 0; flex: 1; font-size: 19px; letter-spacing: -.025em }
+.sw-panel-close { display: grid; place-items: center; background: transparent; border: 1px solid #cbd1c0; border-radius: 8px; width: 32px; height: 32px }
+.sw-panel-body { display: grid; align-content: start; gap: 20px; padding: 25px 26px 40px }
+.sw-panel-intro, .sw-help { margin: 0; color: #56614f; line-height: 1.65; font-size: 13px }
+.sw-help { font-size: 12px; margin-top: -9px }
+.sw-field { display: grid; gap: 8px; color: #353e2d; font-size: 13px; font-weight: 650 }
+.sw-field input, .sw-field textarea { width: 100%; border: 1px solid #bac1b0; border-radius: 8px; padding: 11px 12px; font: 400 14px/1.5 ui-monospace, Consolas, monospace; color: #20241c; background: #fff }
+.sw-field textarea { resize: vertical; min-height: 100px }
+.sw-field :disabled { color: #626b58; background: #eff1e9 }
+.sw-drawer :focus-visible { outline: 2px solid #587725; outline-offset: 2px }
+.sw-drawer button { cursor: pointer; font: inherit }
+.sw-drawer button:disabled { opacity: .55; cursor: wait }
+.sw-drawer .sw-primary, .sw-drawer .sw-secondary, .sw-drawer .sw-danger { justify-content: center; border: 1px solid transparent; padding: 9px 14px; border-radius: 8px; font-weight: 600; font-size: 13px }
+.sw-primary { color: #202719; background: #b0f24c }
+.sw-primary:hover { background: #a6e840 }
+.sw-drawer .sw-secondary { color: #343b2d; background: #fff; border-color: #c7cebe }
+.sw-secondary:hover, .sw-panel-close:hover { background: #e8ecdf }
+.sw-link { width: fit-content; margin: 0 auto; border: 0; padding: 4px; background: transparent; color: #63574d; text-decoration: underline; text-underline-offset: 3px }
+.sw-confirm { padding: 14px; border: 1px solid #dfc3af; border-radius: 8px }
+.sw-confirm p { margin: 0 0 12px; font-size: 14px }
+.sw-confirm button { display: inline-flex; margin-right: 6px }
+.sw-danger { color: white; background: #8b3b28 }
+.sw-error, .sw-notice { margin: 0; border-radius: 6px; padding: 10px 12px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere }
+.sw-error { color: #743b2e; background: #f7e9e1 }
+.sw-notice { color: #365023; background: #e7f0dd }
+.sw-file-list { max-height: 240px; overflow: auto; border-block: 1px solid #d7dccf }
+.sw-file-list p { margin: 18px 0; text-align: center; font-size: 13px; color: #68735e }
+.sw-file-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 8px; border: 0; border-bottom: 1px solid #e3e6da; background: transparent; color: #35422c; text-align: left }
+.sw-file-list button[aria-pressed=true], .sw-file-list button:hover { background: #e8eddf }
+.sw-file-list button span { flex: 1; overflow-wrap: anywhere; font: 13px/1.6 ui-monospace, Consolas, monospace }
+.sw-file-list button svg:last-child { transform: rotate(-90deg) }
+.sw-file-editor { display: grid; gap: 15px }
+@media (max-width: 500px) { .sw-panel-header { padding: 16px 18px } .sw-panel-body { padding: 20px 18px } }

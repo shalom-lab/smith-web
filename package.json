@@ -1,0 +1,31 @@
+{
+  "name": "smith-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["vendor/smith"],
+  "engines": { "node": ">=22.16.0" },
+  "scripts": {
+    "build:core": "npm run build --workspace=smith-agent-harness",
+    "predev": "npm run build:core",
+    "dev": "vite",
+    "prebuild": "npm run build:core",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test:browser": "node --test tests/browser.test.mjs"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "smith-agent-harness": "0.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "typescript": "5.9.3",
+    "vite": "^7.2.0"
+  }
+}

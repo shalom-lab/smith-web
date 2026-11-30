@@ -1,0 +1,211 @@
+import { useEffect, useRef, useState } from "react"
+import { ApprovalRequest, History, Questions, TextMessage } from "./Conversation"
+import { Icon, type IconName } from "./Icons"
+import { FilesPanel, SettingsPanel } from "./Panels"
+import { useChat } from "./useChat"
+import { ChatSettings } from "./ChatSettings"
+
+const logo = import.meta.env.BASE_URL + "smith-logo.svg"
+const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
+  { icon: "list", title: "制定计划", description: "把任务拆成可执行的步骤", prompt: "请为我的工作区制定一个三步计划。" },
+  { icon: "chat", title: "交互提问", description: "让 Smith 先向你提问", prompt: "提问" },
+  { icon: "pen", title: "创建文件", description: "在工作区写下第一份草稿", prompt: "写入 草稿.md\n# 我的第一份草稿\n" },
+]
+
+function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boolean }) {
+  return <div className="welcome">
+    <section className="hero" aria-labelledby="welcome-title">
+      <div className="hero-info">
+        <div className="hero-mode"><i/>{demo ? "本地演示模式" : "模型对话模式"}</div>
+        <h1 id="welcome-title">你好，我是 <b>Smith<span>.</span></b></h1>
+        <p>{demo ? "试试制定计划、交互提问，或在工作区写一份文件。" : "告诉我你想完成什么，我们一起从第一步开始。"}</p>
+      </div>
+      <div className="hero-art" aria-hidden="true"><i className="orbit outer"/><i className="orbit inner"/>
+        <i className="cross horizontal"/><i className="cross vertical"/><span className="portrait-frame"/><img src={logo} alt=""/>
+      </div>
+    </section>
+    <section className="starters" aria-labelledby="starter-title"><h2 id="starter-title">从一个任务开始</h2>
+      <div className="starter-grid">{starters.map(item => <button className="starter" key={item.title} onClick={() => onPick(item.prompt)}>
+        <span className="starter-icon"><Icon name={item.icon} size={19}/></span>
+        <strong>{item.title}</strong><span className="starter-detail">{item.description}</span>
+        <span className="starter-arrow"><Icon name="diagonal" size={14}/></span>
+      </button>)}</div>
+    </section>
+  </div>
+}
+
+type Panel = "settings" | "files" | "tools" | "chat" | null
+export default function App() {
+  const chat = useChat()
+  const { host, id, view, live, loading } = chat
+  const [draft, setDraft] = useState("")
+  const [sidebar, setSidebar] = useState(false)
+  const [panel, setPanel] = useState<Panel>(null)
+  const [modelMenu, setModelMenu] = useState(false)
+  const [modelInput, setModelInput] = useState("")
+  const input = useRef<HTMLTextAreaElement>(null)
+  const streamBox = useRef<HTMLDivElement>(null)
+  const atBottom = useRef(true)
+  const menu = useRef<HTMLDivElement>(null)
+  const toolsDialog = useRef<HTMLDialogElement>(null)
+  const drawer = useRef<HTMLElement>(null)
+  const openDrawer = useRef<HTMLButtonElement>(null)
+  const session = chat.sessions.find(row => row.id === id)
+  const settings = host?.settings()
+  const demo = session?.providerId === "demo" || (!session?.providerId && !settings?.hasKey)
+  const modelLabel = demo ? "Smith Local" : (session?.modelName ?? settings?.modelName)
+  const status = view.status
+  const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
+  const locked = loading || Boolean(live) || waiting || chat.creating || !host
+  const welcome = !loading && !view.history.length && !live && !waiting
+
+  function choose(target: string | null) {
+    chat.select(target)
+    setDraft("")
+    setSidebar(false)
+    setModelMenu(false)
+    atBottom.current = true
+  }
+  function showPanel(target: Panel) {
+    setPanel(target)
+    setSidebar(false)
+    setModelMenu(false)
+  }
+  function send() {
+    const message = draft.trim()
+    if (locked || !message) return
+    setDraft("")
+    atBottom.current = true
+    void chat.perform(agent => agent.run(message), message)
+  }
+  useEffect(() => {
+    const element = streamBox.current
+    if (element && atBottom.current) element.scrollTop = element.scrollHeight
+  }, [view, live, loading])
+  useEffect(() => {
+    const field = input.current
+    if (!field) return
+    field.style.height = "auto"
+    field.style.height = Math.min(field.scrollHeight, 168) + "px"
+  }, [draft])
+  useEffect(() => {
+    if (!modelMenu) return
+    function outside(e: PointerEvent) { if (!menu.current?.contains(e.target as Node)) setModelMenu(false) }
+    function escape(e: KeyboardEvent) { if (e.key === "Escape") setModelMenu(false) }
+    document.addEventListener("pointerdown", outside)
+    document.addEventListener("keydown", escape)
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape) }
+  }, [modelMenu])
+  useEffect(() => {
+    if (panel === "tools") toolsDialog.current?.showModal()
+  }, [panel])
+  useEffect(() => {
+    if (!sidebar) return
+    const side = drawer.current
+    const opener = openDrawer.current
+    side?.querySelector<HTMLElement>("button")?.focus()
+    function handle(e: KeyboardEvent) {
+      if (e.key === "Escape") setSidebar(false)
+      if (e.key !== "Tab" || !side) return
+      const buttons = [...side.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")].filter(el => el.offsetParent)
+      if (e.shiftKey && document.activeElement === buttons[0]) { e.preventDefault(); buttons.at(-1)?.focus() }
+      else if (!e.shiftKey && document.activeElement === buttons.at(-1)) { e.preventDefault(); buttons[0]?.focus() }
+    }
+    document.addEventListener("keydown", handle)
+    return () => { document.removeEventListener("keydown", handle); opener?.focus() }
+  }, [sidebar])
+
+  function changeModel(provider: "demo" | "openai-compatible" | null, name = "") {
+    setModelMenu(false)
+    void chat.changeModel(provider, name).catch(error => chat.setError(error instanceof Error ? error.message : String(error)))
+  }
+  return <div className="app-shell">
+    {sidebar && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
+    <aside className={"sidebar" + (sidebar ? " open" : "")} ref={drawer} aria-label="工作区导航">
+      <header className="brand"><span className="brand-icon"><img src={logo} alt=""/></span>
+        <span className="brand-name">Smith<span>.</span></span>
+        <button className="mobile-close icon-button" aria-label="收起导航" onClick={() => setSidebar(false)}><Icon name="x"/></button>
+      </header>
+      <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={() => choose(null)}>
+        <Icon name="plus" size={19}/>新对话</button>
+        <button className="nav-item files-nav" disabled={!host} onClick={() => showPanel("files")}><Icon name="folder"/>工作区文件</button>
+      </div>
+      <section className="history-nav"><h2>最近对话</h2>
+        {chat.sessions.length ? <ul>{chat.sessions.map(row => <li key={row.id}><button
+          title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
+          onClick={() => choose(row.id)} disabled={chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span></button></li>)}</ul>
+          : <p className="empty-sessions">{loading ? "正在读取…" : "还没有对话"}</p>}
+      </section>
+      <div className="sidebar-foot">
+        <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
+        <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
+          <span><strong>本机工作区</strong><small>保存在此浏览器</small></span><span className="profile-dot" title="本机存储"/></div>
+      </div>
+    </aside>
+    <main className="main-pane"><header className="workspace-header">
+      <div className="headline"><button ref={openDrawer} className="mobile-menu icon-button" aria-label="打开导航" onClick={() => setSidebar(true)}><Icon name="panel"/></button>
+        <span className="workspace-symbol"><Icon name="panel" size={16}/></span><span className="workspace-label">工作台</span>
+        <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" title="管理当前对话" onClick={() => showPanel("chat")}>
+          <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
+      <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+    </header>
+    <div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
+      <div className={"flow" + (welcome ? " welcome-flow" : "")}>
+        {loading && !live && <p className="loading" role="status">正在加载工作区…</p>}
+        {welcome && <Welcome demo={demo} onPick={text => { setDraft(text); input.current?.focus() }}/>}
+        <History messages={view.history}/>
+        {live && <>{live.optimistic && view.history.length <= live.startCount && <TextMessage user text={live.optimistic}/>}
+          <TextMessage text={live.stream} progress={live.progress}/></>}
+        {!live && status?.status === "waiting_user_reply" && <Questions key={status.pending.callId} pending={status.pending}
+          onAnswer={answers => void chat.perform(agent => agent.resume(status.pending.callId, answers))} onStop={() => void chat.stop()}/>}
+        {!live && status?.status === "waiting_approval" && <ApprovalRequest pending={status.pending}
+          onDecide={allow => void chat.perform(agent => allow ? agent.approve(status.pending.approvalId) : agent.deny(status.pending.approvalId))}/>}
+        {!live && status?.status === "unfinished" && <p className="notice">此轮执行尚未结束。
+          <button className="text-action" onClick={() => void chat.stop()}>停止此轮</button></p>}
+      </div>
+    </div>
+    <div className="composer-wrap"><div className="composer-inner">
+      {chat.error && <div className="error-bar" role="alert"><span>{chat.error}</span>
+        <button className="icon-button" aria-label="关闭提示" onClick={() => chat.setError("")}><Icon name="x" size={14}/></button></div>}
+      <form className="composer" onSubmit={e => { e.preventDefault(); send() }}>
+        <textarea rows={1} ref={input} aria-label="消息" placeholder={waiting ? "请先完成上方的确认，再继续对话…" : "给 Smith 发送消息…"}
+          value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); send() }
+          }}/>
+        <div className="composer-tools">
+          <button type="button" className="attach-button icon-button" aria-label="打开工作区文件" title="工作区文件" disabled={!host}
+            onClick={() => showPanel("files")}><Icon name="clip" size={17}/></button><span className="composer-rule"/>
+          <div className="model-control" ref={menu}>
+            <button type="button" className="model-button" disabled={!host || loading || !!live || waiting} aria-label="切换模型"
+              aria-expanded={modelMenu} onClick={() => { setModelMenu(!modelMenu); setModelInput(session?.modelName ?? settings?.modelName ?? "") }}>
+              <Icon name="chip" size={15}/><span>{modelLabel ?? "选择模型"}</span><Icon name="chevron" size={12}/></button>
+            {modelMenu && <div className="model-pop" role="group" aria-label="当前对话模型"><h3>当前对话模型</h3>
+              <button type="button" onClick={() => changeModel(null)}>跟随默认设置{!session?.providerId && <Icon name="check" size={16}/>}</button>
+              <button type="button" onClick={() => changeModel("demo","smith-local")}>本地演示 · Smith Local{session?.providerId === "demo" && <Icon name="check" size={16}/>}</button>
+              {settings?.hasKey ? <div className="model-custom"><label htmlFor="remote-model">指定模型</label><div><input id="remote-model" value={modelInput} onChange={e => setModelInput(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); if (modelInput.trim()) changeModel("openai-compatible",modelInput.trim()) } }}/>
+                <button type="button" disabled={!modelInput.trim()} onClick={() => changeModel("openai-compatible",modelInput.trim())}>应用</button></div></div>
+                : <button type="button" onClick={() => showPanel("settings")}>连接模型服务<Icon name="diagonal" size={14}/></button>}
+            </div>}
+          </div>
+          {live ? <button className="send stop" type="button" aria-label="停止生成" title="停止生成" onClick={() => void chat.stop()}><Icon name="stop" size={16}/></button>
+            : <button className="send" type="submit" aria-label="发送消息" title="发送消息" disabled={locked || !draft.trim()}><Icon name="up" size={20}/></button>}
+        </div>
+      </form>
+      <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : "自带密钥"}</span>
+        <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span></div>
+    </div></div></main>
+    {panel === "settings" && host && <SettingsPanel host={host} onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}/>}
+    {panel === "files" && host && <FilesPanel host={host} onClose={() => setPanel(null)}/>}
+    {panel === "chat" && session && host && <ChatSettings host={host} session={session} canDelete={!loading && !live && status?.status === "idle"}
+      onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}
+      onDeleted={() => { choose(null); void chat.refresh() }}/>}
+    {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
+      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
+      <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
+      <div className="tool-catalog">{host.open(id ?? "tool-catalog-preview").listTools().map(tool => <article key={tool.name}><div>
+        <Icon name="terminal" size={15}/><strong>{tool.name}</strong><small>{tool.source.kind === "mcp" ? "MCP" : tool.source.kind === "local" ? "本地" : "内置"}</small>
+      </div><p>{tool.description}</p></article>)}</div></div>
+    </dialog>}
+  </div>
+}
