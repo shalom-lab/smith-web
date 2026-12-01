@@ -9,6 +9,7 @@ const paths = {
   tools: "m12 3 9 5-9 5-9-5 9-5zm-9 9 9 5 9-5M3 16l9 5 9-5",
   arrow: "M5 12h14m-6-6 6 6-6 6",
   up: "M12 19V5m-6 6 6-6 6 6",
+  download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   diagonal: "M6 18 18 6M7 6h11v11",
   chevron: "m6 9 6 6 6-6",
   list: "M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1",

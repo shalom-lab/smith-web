@@ -1,5 +1,6 @@
 // Served only by browser.test.mjs. The iframe loads the production bundle under its Pages base path.
 import { verifyRecovery } from "./recovery-flow.js"
+import { verifySidebar, verifyFiles } from "./layout-flow.js"
 
 let frame = document.querySelector("iframe")
 const doc = () => frame.contentDocument
@@ -291,6 +292,7 @@ async function main() {
   const api = await (await fetch("/api-origin")).text()
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
+  await verifySidebar({ frame, doc, button, click, reload, expect, until })
   await send("提问")
   const question = 'textarea[aria-label="你想在这个工作区里做什么？"]'
   await until(() => elements(question)[0], "New browser could not use the advertised local demo")
@@ -316,12 +318,14 @@ async function main() {
   await until(() => contains("hello.txt") && contains("Hello from Smith"), "File approval was lost after reload")
   await click("工作区文件")
   await until(() => contains("工作区里还没有文件"), "Unapproved tool write was already visible")
-  await click("关闭面板")
+  const messageInput = elements('textarea[aria-label="消息"]')[0]
+  messageInput.focus()
+  expect(doc().activeElement === messageInput, "The wide-screen files panel blocked the conversation")
   await click("批准执行")
   await until(() => contains("File saved.") && !button("停止生成"), "File write failed after approval")
-  await click("工作区文件")
   await click("hello.txt")
-  await until(() => elements("dialog textarea").some(el => el.value === "Hello from Smith"), "File editor disagrees with tool output")
+  await until(() => elements(".sw-file-editor textarea").some(el => el.value === "Hello from Smith"), "File editor disagrees with tool output")
+  await verifyFiles({ frame, doc, elements, setValue, click, button, reload, expect, until })
   await click("关闭面板")
   await send("read fixture")
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "Saved file was not readable")

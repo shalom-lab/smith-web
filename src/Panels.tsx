@@ -7,26 +7,29 @@ import "./Panels.css"
 
 interface PanelProps { host: WebHost; onClose: () => void }
 
-function Drawer({ title, icon, onClose, children }: {
-  title: string; icon: IconName; onClose: () => void; children: ReactNode
+function Drawer({ title, icon, onClose, children, docked = false, id }: {
+  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; id?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
-    const dialog = ref.current!
+    const dialog = ref.current
+    if (!dialog) return
     dialog.showModal()
     return () => dialog.close()
-  }, [])
-  return <dialog ref={ref} className="sw-drawer" aria-labelledby={titleId}
+  }, [docked])
+  const header = <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>
+    <h2 id={titleId}>{title}</h2><button type="button" className="sw-panel-close" aria-label="关闭面板" onClick={onClose}><Icon name="x"/></button>
+  </header>
+  if (docked) return <aside id={id} className="sw-panel sw-file-dock" tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside>
+  return <dialog id={id} ref={ref} className="sw-panel sw-drawer" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {
       if (event.target !== ref.current) return
       const rect = ref.current.getBoundingClientRect()
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose()
     }}>
-    <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>
-      <h2 id={titleId}>{title}</h2><button type="button" className="sw-panel-close" aria-label="关闭面板" onClick={onClose}><Icon name="x"/></button>
-    </header>
+    {header}
     {children}
   </dialog>
 }
@@ -195,7 +198,7 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
 interface Draft { path: string; text: string; savedText: string; revision: string | null }
 const blankDraft: Draft = { path: "", text: "", savedText: "", revision: null }
 
-export function FilesPanel({ host, onClose }: PanelProps) {
+export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boolean }) {
   const [paths, setPaths] = useState<string[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
@@ -217,11 +220,28 @@ export function FilesPanel({ host, onClose }: PanelProps) {
     const controller = new AbortController()
     scope.current = controller
     void refresh()
-    const unsubscribe = host.smith.events.subscribe(event => {
-      if (event.type === "tool_result" && event.code === 0) void refresh()
-    })
-    return () => { controller.abort(); ++version.current; unsubscribe() }
+    return () => { controller.abort(); ++version.current }
   }, [host, refresh])
+  const path = draft?.path
+  const revision = draft?.revision
+  useEffect(() => {
+    const controller = new AbortController()
+    let request = 0
+    async function updateFiles() {
+      const current = ++request
+      void refresh()
+      if (!path || !revision) return
+      const latest = await host.files.readText(path, controller.signal)
+      if (controller.signal.aborted || current !== request || !latest.ok || latest.data.revision === revision) return
+      setDraft(open => open?.path === path && open.revision === revision && open.text === open.savedText
+        ? { path, ...latest.data, savedText: latest.data.text } : open)
+    }
+    const unsubscribe = host.smith.events.subscribe(event => {
+      if (event.type === "tool_result" && event.detail === "write_file" && event.code === 0) void updateFiles()
+    })
+    window.addEventListener("focus", updateFiles)
+    return () => { controller.abort(); unsubscribe(); window.removeEventListener("focus", updateFiles) }
+  }, [host, path, revision, refresh])
   function mayLeave() {
     const dirty = draft && (draft.text !== draft.savedText || (draft.revision === null && Boolean(draft.path)))
     return !dirty || window.confirm("放弃尚未保存的文件修改？")
@@ -234,7 +254,24 @@ export function FilesPanel({ host, onClose }: PanelProps) {
     if (!result.ok) { setError(result.msg); return }
     setDraft({ path, ...result.data, savedText: result.data.text })
   }
-  return <Drawer title="工作区文件" icon="folder" onClose={() => { if (!busy && mayLeave()) onClose() }}>
+  function download() {
+    if (!draft?.revision) return
+    try {
+      const url = URL.createObjectURL(new Blob([draft.text], { type: "application/octet-stream" }))
+      const link = document.createElement("a")
+      try {
+        link.href = url
+        link.download = draft.path.slice(draft.path.lastIndexOf("/") + 1)
+        document.body.appendChild(link)
+        link.click()
+      } finally {
+        link.remove()
+        // Allow the browser's download task to acquire the URL before freeing it.
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+    } catch { setError("浏览器未能开始下载，请重试。") }
+  }
+  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} onClose={() => { if (!busy && mayLeave()) onClose() }}>
     <div className="sw-panel-body">
       <p className="sw-panel-intro">此浏览器里的会话共用这些文本文件。Smith 修改文件时会先请求你的批准。</p>
       <div className="sw-actions">
@@ -279,7 +316,11 @@ export function FilesPanel({ host, onClose }: PanelProps) {
           onChange={event => setDraft({ ...draft, path: event.target.value })} placeholder="docs/notes.md" spellCheck={false}/></label>
         <label className="sw-field">文件内容<textarea rows={10} disabled={busy} value={draft.text} spellCheck={false}
           onChange={event => { setNotice(""); setDraft({ ...draft, text: event.target.value }) }}/></label>
-        <button type="submit" className="sw-primary" disabled={busy}><Icon name="check" size={16}/>保存文件</button>
+        <div className="sw-actions sw-file-actions">
+          <button type="submit" className="sw-primary" disabled={busy}><Icon name="check" size={16}/>保存文件</button>
+          {draft.revision !== null && <button type="button" className="sw-secondary" disabled={busy}
+            title="下载编辑器中的当前内容，包含尚未保存的修改" onClick={download}><Icon name="download" size={16}/>下载到本机</button>}
+        </div>
       </form>}
       {error && <p className="sw-error" role="alert">{error}</p>}
       {notice && <p className="sw-notice" role="status">{notice}</p>}

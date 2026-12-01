@@ -36,9 +36,22 @@ function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boole
   </div>
 }
 
-type Panel = "settings" | "files" | "tools" | "chat" | null
+type Panel = "settings" | "tools" | "chat" | null
 const noSettings = () => null
 const noSubscription = () => () => {}
+const navigationBreakpoint = "(max-width: 760px)"
+const collapsedNavigationKey = "smith-web-navigation-collapsed"
+const filesBreakpoint = "(min-width: 1040px)"
+const filesDockKey = "smith-web-files-docked"
+
+function layoutPreference(key: string): boolean {
+  try { return localStorage.getItem(key) === "true" }
+  catch { return false }
+}
+function rememberLayout(key: string, value: boolean) {
+  try { localStorage.setItem(key, String(value)) }
+  catch { /* Storage may be unavailable; the layout remains usable in this tab. */ }
+}
 
 export default function App() {
   const chat = useChat()
@@ -65,6 +78,15 @@ export default function App() {
     }
   }, [id, entry, view.history, loading, setDrafts])
   const [sidebar, setSidebar] = useState(false)
+  const [narrowNavigation, setNarrowNavigation] = useState(() => matchMedia(navigationBreakpoint).matches)
+  const [desktopCollapsed, setDesktopCollapsed] = useState(() => layoutPreference(collapsedNavigationKey))
+  const [wideFiles, setWideFiles] = useState(() => matchMedia(filesBreakpoint).matches)
+  const [filesOpen, setFilesOpen] = useState(() => wideFiles && layoutPreference(filesDockKey))
+  const fileTrigger = useRef<HTMLElement | null>(null)
+  const attachment = useRef<HTMLButtonElement>(null)
+  const drawerOpen = narrowNavigation && sidebar
+  const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
+  const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
   const [panel, setPanel] = useState<Panel>(null)
   const [managedId, setManagedId] = useState<string | null>(null)
   const managedSession = chat.sessions.find(row => row.id === managedId)
@@ -94,6 +116,14 @@ export default function App() {
   const last = view.history.at(-1)
   const welcome = !view.unreadable && !loading && !view.history.length && !live && !waiting
 
+  function toggleNavigation() {
+    if (narrowNavigation) {
+      setSidebar(true)
+      return
+    }
+    setDesktopCollapsed(!desktopCollapsed)
+    rememberLayout(collapsedNavigationKey, !desktopCollapsed)
+  }
   function choose(target: string | null) {
     chat.select(target)
     setSidebar(false)
@@ -104,6 +134,25 @@ export default function App() {
     setPanel(target)
     setSidebar(false)
     setModelMenu(false)
+  }
+  function openFiles(trigger: HTMLElement) {
+    fileTrigger.current = trigger
+    setSidebar(false)
+    setModelMenu(false)
+    setFilesOpen(true)
+    if (wideFiles) {
+      rememberLayout(filesDockKey, true)
+      requestAnimationFrame(() => document.getElementById("workspace-files")?.focus())
+    }
+  }
+  function closeFiles() {
+    setFilesOpen(false)
+    if (wideFiles) rememberLayout(filesDockKey, false)
+    requestAnimationFrame(() => {
+      const trigger = fileTrigger.current
+      if (trigger?.isConnected && trigger.offsetParent && !trigger.closest("[inert]") && getComputedStyle(trigger).visibility === "visible") trigger.focus()
+      else attachment.current?.focus()
+    })
   }
   function manage(target: string, trigger: HTMLElement) {
     managementTrigger.current = trigger
@@ -124,7 +173,7 @@ export default function App() {
       if (caret && caret.id === id && managedId !== id && input.current) {
         input.current.focus()
         input.current.setSelectionRange(caret.start, caret.end)
-      } else if (managementTrigger.current?.isConnected && getComputedStyle(managementTrigger.current).visibility === "visible") managementTrigger.current.focus()
+      } else if (managementTrigger.current?.offsetParent && getComputedStyle(managementTrigger.current).visibility === "visible") managementTrigger.current.focus()
       else if (openDrawer.current?.offsetParent) openDrawer.current.focus()
       else input.current?.focus()
     })
@@ -173,7 +222,23 @@ export default function App() {
     if (panel === "tools") toolsDialog.current?.showModal()
   }, [panel])
   useEffect(() => {
-    if (!sidebar) return
+    const media = matchMedia(navigationBreakpoint)
+    const resize = () => {
+      setNarrowNavigation(media.matches)
+      setSidebar(false)
+      if (media.matches && drawer.current?.contains(document.activeElement)) openDrawer.current?.focus()
+    }
+    media.addEventListener("change", resize)
+    return () => media.removeEventListener("change", resize)
+  }, [])
+  useEffect(() => {
+    const media = matchMedia(filesBreakpoint)
+    const resize = () => setWideFiles(media.matches)
+    media.addEventListener("change", resize)
+    return () => media.removeEventListener("change", resize)
+  }, [])
+  useEffect(() => {
+    if (!drawerOpen) return
     const side = drawer.current
     const opener = openDrawer.current
     side?.querySelector<HTMLElement>("button")?.focus()
@@ -185,8 +250,11 @@ export default function App() {
       else if (!e.shiftKey && document.activeElement === buttons.at(-1)) { e.preventDefault(); buttons[0]?.focus() }
     }
     document.addEventListener("keydown", handle)
-    return () => { document.removeEventListener("keydown", handle); opener?.focus() }
-  }, [sidebar])
+    return () => {
+      document.removeEventListener("keydown", handle)
+      if (document.activeElement === document.body || side?.contains(document.activeElement)) opener?.focus()
+    }
+  }, [drawerOpen])
 
   async function changeModel(provider: string | null, name = "") {
     setModelMenu(false)
@@ -203,15 +271,18 @@ export default function App() {
     finally { setSwitchingModel(false) }
   }
   return <div className="app-shell">
-    {sidebar && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
-    <aside className={"sidebar" + (sidebar ? " open" : "")} ref={drawer} aria-label="工作区导航">
+    {drawerOpen && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
+    <aside id="workspace-navigation" className={"sidebar" + (drawerOpen ? " open" : "")} ref={drawer} aria-label="工作区导航"
+      hidden={!narrowNavigation && desktopCollapsed} inert={!navigationVisible}
+      role={drawerOpen ? "dialog" : undefined} aria-modal={drawerOpen || undefined}>
       <header className="brand"><span className="brand-icon"><img src={logo} alt=""/></span>
         <span className="brand-name">Smith<span>.</span></span>
         <button className="mobile-close icon-button" aria-label="收起导航" onClick={() => setSidebar(false)}><Icon name="x"/></button>
       </header>
       <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={() => choose(null)}>
         <Icon name="plus" size={19}/>新对话</button>
-        <button className="nav-item files-nav" disabled={!host} onClick={() => showPanel("files")}><Icon name="folder"/>工作区文件</button>
+        <button className="nav-item files-nav" disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
+          onClick={e => openFiles(e.currentTarget)}><Icon name="folder"/>工作区文件</button>
       </div>
       <section className="history-nav"><h2>最近对话</h2>
         {chat.sessions.length ? <ul>{chat.sessions.map(row => <li key={row.id}><button
@@ -229,12 +300,17 @@ export default function App() {
           <span><strong>本机工作区</strong><small>保存在此浏览器</small></span><span className="profile-dot" title="本机存储"/></div>
       </div>
     </aside>
-    <main className="main-pane"><header className="workspace-header">
-      <div className="headline"><button ref={openDrawer} className="mobile-menu icon-button" aria-label="打开导航" onClick={() => setSidebar(true)}><Icon name="panel"/></button>
-        <span className="workspace-symbol"><Icon name="panel" size={16}/></span><span className="workspace-label">工作台</span>
+    <main className="main-pane" inert={drawerOpen}><header className="workspace-header">
+      <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
+        title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
+        <span className="workspace-label">工作台</span>
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
-      <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+      <div className="header-actions">
+        {desktopCollapsed && !narrowNavigation && <button className="tools-trigger" disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
+          onClick={e => openFiles(e.currentTarget)}><Icon name="folder" size={16}/>工作区文件</button>}
+        <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+      </div>
     </header>
     <div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
@@ -267,8 +343,9 @@ export default function App() {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); send() }
           }}/>
         <div className="composer-tools">
-          <button type="button" className="attach-button icon-button" aria-label="打开工作区文件" title="工作区文件" disabled={!host}
-            onClick={() => showPanel("files")}><Icon name="clip" size={17}/></button><span className="composer-rule"/>
+          <button ref={attachment} type="button" className="attach-button icon-button" aria-label="打开工作区文件" title="工作区文件"
+            disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
+            onClick={e => openFiles(e.currentTarget)}><Icon name="clip" size={17}/></button><span className="composer-rule"/>
           <div className="model-control" ref={menu}>
             <button type="button" className="model-button" disabled={locked} aria-label="切换模型"
               aria-expanded={modelMenu} onClick={() => setModelMenu(!modelMenu)}>
@@ -296,7 +373,7 @@ export default function App() {
         <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span></div>
     </div></div></main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
-    {panel === "files" && host && <FilesPanel host={host} onClose={() => setPanel(null)}/>}
+    {filesOpen && host && <FilesPanel host={host} docked={wideFiles || panel !== null} onClose={closeFiles}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
         idle: !loading && !live && status?.status === "idle", hasMessages: view.history.length > 0

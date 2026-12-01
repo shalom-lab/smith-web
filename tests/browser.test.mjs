@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { access, mkdtemp, readFile, rm } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
@@ -42,6 +42,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
   await access(new URL("index.html", dist))
   const temporary = resolve(tmpdir())
   const profile = await mkdtemp(join(temporary, "smith-web-test-"))
+  const downloads = join(profile, "downloads")
   const completed = Promise.withResolvers()
   const continueStream = Promise.withResolvers()
   const catalogStarted = Promise.withResolvers()
@@ -166,7 +167,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end('<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0}iframe{width:100vw;height:100vh;display:block;border:0}</style>' +
           '<iframe src="/smith-web/"></iframe><script type="module" src="/browser-flow.js"></script>')
-      } else if (path === "/browser-flow.js" || path === "/recovery-flow.js") {
+      } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js"].includes(path)) {
         res.setHeader("Content-Type", "text/javascript; charset=utf-8")
         res.end(await readFile(new URL("." + path, import.meta.url)))
       } else if (path === "/api-origin") {
@@ -200,6 +201,12 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
   let closed
   let timer
   try {
+    await mkdir(downloads)
+    await mkdir(join(profile, "Default"))
+    await writeFile(join(profile, "Default", "Preferences"), JSON.stringify({
+      download: { default_directory: downloads, prompt_for_download: false },
+      profile: { default_content_setting_values: { automatic_downloads: 1 } }
+    }))
     appOrigin = await listen(site)
     apiOrigin = await listen(api)
     browser = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-popup-blocking",
@@ -209,6 +216,8 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
     const exited = closed.then(([code]) => { throw new Error("Browser exited early: " + code) })
     const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Browser test timed out")), 90_000) })
     await Promise.race([completed.promise, exited, timeout])
+    assert.deepEqual(await readFile(join(downloads, "旅行笔记.md")), Buffer.from("第一行，Smith。\n第二行 🧭\n"))
+    assert.equal((await readFile(join(downloads, "空白.txt"))).length, 0)
     assert.ok(requests.length >= 6)
     assert.equal(requests.filter(req => !req.body.stream).length, 2, "Saving the provider triggered an extra generation")
     assert.ok(probes.some(probe => probe.service === "alpha" && probe.key === credentials.alpha))

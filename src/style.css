@@ -28,6 +28,7 @@ button, h1, h2, h3, p { margin: 0; }
 ::selection { color: #17210d; background: #d0f997; }
 .app-shell { height: 100vh; height: 100dvh; display: flex; overflow: hidden; }
 .sidebar { width: clamp(220px,18vw,266px); flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--rail); color: #e7e9de; }
+.sidebar[hidden] { display: none; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 27px 23px 30px; }
 .brand-icon { display: grid; place-items: center; background: #0e100c; border: 1px solid #586344; border-radius: 9px; width: 38px; height: 38px; }
 .brand-icon img { width: 30px; height: 30px; }
@@ -68,14 +69,25 @@ button, h1, h2, h3, p { margin: 0; }
 .profile-dot, .connection-dot, .pulse-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #a8dd6c; }
 .profile-dot { margin-left: auto; margin-right: 4px; }
 .main-pane { min-width: 0; flex: 1; display: flex; flex-direction: column; }
+@media (min-width: 1040px) {
+  .app-shell:has(.sw-file-dock) .main-pane { container-type: inline-size; }
+}
+@container (max-width: 620px) {
+  .main-pane .flow, .main-pane .composer-inner { width: calc(100% - 36px); }
+  .main-pane .workspace-header { padding-inline: 18px; }
+  .main-pane .hero-info { padding: 24px; }
+  .main-pane .hero h1 { font-size: 30px; }
+}
 .workspace-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 69px; padding: 0 clamp(22px,3vw,48px); border-bottom: 1px solid var(--line); }
 .headline { display: flex; align-items: center; gap: 13px; min-width: 0; font-size: 13px; }
+.header-actions { display: flex; align-items: center; flex: none; gap: 8px; }
 .headline strong { font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-title { min-width: 0; background: transparent; border: 0; padding: 4px 3px; display: flex; align-items: center; gap: 6px; font: inherit; border-radius: 4px; }
 .chat-title:hover { background: #e9eddf; }
 .headline i { font-style: normal; color: #a5aa9a; font-size: 15px; }
-.workspace-label, .workspace-symbol { color: var(--muted); flex: none; }
-.workspace-symbol { display: flex; margin-right: -5px; }
+.workspace-label { color: var(--muted); flex: none; }
+.headline .navigation-toggle { flex: none; border: 1px solid #d0d3c7; background: #fcfcf6; color: #454d3f; }
+.headline .navigation-toggle:hover { background: #eff1e6; }
 .tools-trigger { white-space: nowrap; flex-shrink: 0; border: 1px solid #d0d3c7; padding: 6px 10px; background: #fcfcf6; border-radius: 6px; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; }
 .tools-trigger:hover, .secondary:hover { background: #eff1e6; }
 .scroll-area { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
@@ -195,7 +207,7 @@ button, h1, h2, h3, p { margin: 0; }
 .tool-catalog strong { font: 600 13px/1.4 var(--mono); }
 .tool-catalog small { margin-left: auto; border: 1px solid var(--line); padding: 1px 4px; border-radius: 3px; color: var(--muted); font-size: 10px; }
 .tool-catalog p { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-.mobile-menu, .mobile-close, .scrim { display: none; }
+.mobile-close, .scrim { display: none; }
 @media (min-width: 1450px) {
   .hero-info { padding-left: 49px; }
 }
@@ -208,11 +220,9 @@ button, h1, h2, h3, p { margin: 0; }
 @media (max-width: 760px) {
   .workspace-header { height: 56px; padding: 0 16px; gap: 8px; }
   .headline { gap: 9px; }
-  .workspace-symbol { display: none; }
   .sidebar { position: fixed; z-index: 12; width: min(278px,82vw); inset: 0 auto 0 0; transform: translateX(-101%); visibility: hidden; transition: transform .16s ease,visibility .16s; box-shadow: 8px 0 24px #11191127; }
   .sidebar.open { transform: none; visibility: visible; }
-  .mobile-menu, .mobile-close { display: grid; place-items: center; }
-  .mobile-close { margin-left: auto; }
+  .mobile-close { display: grid; place-items: center; margin-left: auto; }
   .scrim { position: fixed; inset: 0; z-index: 11; display: block; border: 0; background: #17211259; }
   .flow, .composer-inner { width: calc(100% - 32px); }
   .scroll-area { scrollbar-gutter: auto; }
