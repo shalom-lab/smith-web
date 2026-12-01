@@ -90,6 +90,11 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
       requests.push({ service, key, body })
       assert.equal(key, credentials[service], "A chat was sent with a credential belonging to a different endpoint")
       const prompt = wireMessages(body).findLast(item => item.role === "user")?.content
+      if (prompt === "generation fails after acceptance") {
+        res.writeHead(404, { "Content-Type": "application/json" })
+        res.end(JSON.stringify({ error: { code: "model_not_found", param: "model" } }))
+        return
+      }
       if (!body.stream) {
         assert.equal(prompt, "Reply with OK.")
         assert.equal(wireMessages(body).length, 1)
@@ -139,6 +144,9 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         emit({ content: "Streaming now" })
         await continueStream.promise
         emit({ content: " and complete." })
+      } else if (prompt === "partial fixture") {
+        emit({ content: "Unfinished fixture answer" })
+        reason = "length"
       } else {
         emit({ content: service + " / " + body.model + " / " + prompt })
       }
@@ -158,9 +166,9 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end('<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0}iframe{width:100vw;height:100vh;display:block;border:0}</style>' +
           '<iframe src="/smith-web/"></iframe><script type="module" src="/browser-flow.js"></script>')
-      } else if (path === "/browser-flow.js") {
+      } else if (path === "/browser-flow.js" || path === "/recovery-flow.js") {
         res.setHeader("Content-Type", "text/javascript; charset=utf-8")
-        res.end(await readFile(new URL("./browser-flow.js", import.meta.url)))
+        res.end(await readFile(new URL("." + path, import.meta.url)))
       } else if (path === "/api-origin") {
         res.end(apiOrigin)
       } else if (path === "/catalog-started") {
@@ -194,7 +202,8 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
   try {
     appOrigin = await listen(site)
     apiOrigin = await listen(api)
-    browser = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--no-first-run",
+    browser = spawn(executable, ["--headless=new", "--disable-gpu", "--disable-background-networking", "--disable-popup-blocking",
+      "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run",
       "--window-size=1440,1000", "--user-data-dir=" + profile, appOrigin + "/runner"], { windowsHide: true, stdio: "ignore" })
     closed = once(browser, "close")
     const exited = closed.then(([code]) => { throw new Error("Browser exited early: " + code) })

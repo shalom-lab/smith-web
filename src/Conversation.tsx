@@ -51,15 +51,57 @@ function ToolRecord({ call, result }: { call: ToolCall; result?: Result<unknown>
   </details>
 }
 
+function PartialReply({ text }: { text: string }) {
+  const [feedback, setFeedback] = useState("")
+  async function copy() {
+    try { await navigator.clipboard.writeText(text); setFeedback("已复制") }
+    catch { setFeedback("浏览器未允许复制，可以选中正文手动复制。") }
+  }
+  return <div className="partial-reply"><span>已达到输出上限</span>
+    <button type="button" className="text-action" onClick={() => void copy()}>复制回复</button>
+    {feedback && <span role="status">{feedback}</span>}</div>
+}
+
 export const History = memo(function History({ messages }: { messages: StoredMessage[] }) {
   const results = new Map(messages.filter(msg => msg.role === "tool").map(msg => [msg.callId, msg.result]))
   return <>{messages.map(msg => {
     if (msg.role !== "assistant" && msg.role !== "user") return null
     return <div key={msg.id}>{msg.content && <TextMessage user={msg.role === "user"} text={msg.content}/>}
+      {msg.role === "assistant" && msg.stopReason === "length" && <PartialReply text={msg.content}/>}
       {msg.role === "assistant" && msg.calls?.map(call => <ToolRecord key={call.id} call={call} result={results.get(call.id)}/>)}
     </div>
   })}</>
 })
+
+type CheckResult = "completed" | "not_completed" | "unknown" | null
+export function OperationRecovery({ toolName, disabled, onCheck, onRetry }: {
+  toolName: string; disabled: boolean; onCheck: () => Promise<CheckResult>; onRetry: () => Promise<unknown>
+}) {
+  const [result, setResult] = useState<CheckResult>(null)
+  const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  async function check() {
+    setBusy(true)
+    try { setResult(await onCheck()) }
+    finally { setBusy(false) }
+  }
+  async function retry() {
+    setConfirming(false); setResult(null); setBusy(true)
+    try { await onRetry() }
+    finally { setBusy(false) }
+  }
+  return <section className="interaction"><h3><Icon name="clock"/>待核实的工具操作</h3>
+    <p><code>{toolName}</code> 的执行结果需要核实。</p>
+    {result === "unknown" && <p role="status">工具暂时无法确定执行结果。</p>}
+    {result === "not_completed" && <p role="status">已核实该操作未完成。</p>}
+    {confirming ? <><p>再次执行 <code>{toolName}</code>？</p>
+      <div className="actions"><button className="secondary" onClick={() => setConfirming(false)}>取消</button>
+        <button className="primary" disabled={disabled || busy} onClick={() => void retry()}>确认重新执行</button></div></>
+      : <div className="actions"><button type="button" className="secondary" disabled={disabled || busy} onClick={() => void check()}>核实写入结果</button>
+        {result === "not_completed" && <button type="button" className="primary" disabled={disabled || busy}
+          onClick={() => setConfirming(true)}>重新执行</button>}</div>}
+  </section>
+}
 
 export function Questions({ pending, onAnswer, onStop }: { pending: Pending; onAnswer: (value: Answer[]) => void; onStop: () => void }) {
   const [answers, setAnswers] = useState<Record<string, Answer>>({})

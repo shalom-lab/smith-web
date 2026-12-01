@@ -3,7 +3,7 @@ import {
   PlanStore, PromptManager, SessionHistoryReader, SessionNotes, Smith, StorageWorkspaceFiles, StoredLogs,
   StoredSessions, registerDiagnosticsTool, registerFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, success,
-  type Grant, type ModelBinding, type Result
+  type Grant, type ModelBinding, type ExpectedModel, type Result
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
 import { BrowserModelSettings, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
@@ -24,10 +24,12 @@ function unwrap<T>(result: Result<T>): T {
   return result.data
 }
 
+export const routeKey = (provider: WebProvider) => JSON.stringify([provider.endpoint, provider.protocol])
+
 function remoteModel(settings: BrowserModelSettings, provider: WebProvider, modelName: string): ModelBinding {
   return {
     model: { providerId: provider.id, modelName },
-    budget, supportsTools: !provider.textOnlyModels.includes(modelName),
+    budget, supportsTools: !provider.textOnlyModels.includes(modelName), routeKey: routeKey(provider),
     adapter: webAdapter(provider.endpoint, provider.protocol,
       async signal => unwrap(await settings.credential(provider.id, provider.endpoint, signal)))
   }
@@ -95,7 +97,8 @@ export async function openWebHost() {
     return {
       smith, chats, notes, plans, presets, files,
       createChat: (title?: string) => chats.create({ title, systemPrompt: prompt }),
-      open: (sessionId: string) => smith.open({ sessionId, systemPrompt: prompt, grants }),
+      open: (sessionId: string, expectedModel?: ExpectedModel) =>
+        smith.open({ sessionId, systemPrompt: prompt, grants, requireExisting: true, expectedModel }),
       listFiles: () => files.listPaths(new AbortController().signal),
       settings: models.read,
       subscribeSettings: models.subscribe,
@@ -105,8 +108,16 @@ export async function openWebHost() {
       setDefaultModel: (id: string, model: string) => models.setDefault(id, model),
       clearKey: (id: string) => models.clearKey(id),
       removeProvider: (id: string) => models.remove(id),
-      selectedSession: () => localStorage.getItem(selectedKey),
+      selectedSession() {
+        try {
+          const tab = sessionStorage.getItem(selectedKey)
+          if (tab !== null) return tab || null
+        } catch { /* Fall back to the browser's last selection. */ }
+        return localStorage.getItem(selectedKey) || null
+      },
       selectSession(id: string | null) {
+        try { sessionStorage.setItem(selectedKey, id ?? "") }
+        catch { /* Selection still works when tab storage is unavailable. */ }
         if (id === null) localStorage.removeItem(selectedKey)
         else localStorage.setItem(selectedKey, id)
       },

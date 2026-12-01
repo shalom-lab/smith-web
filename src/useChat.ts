@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { getSessionStatus, type AgentEvent, type AgentRuntime, type Outcome, type Result, type SessionMeta,
-  type SessionStatus, type StoredMessage } from "smith-agent-harness"
+  type ExpectedModel, type SessionStatus, type StoredMessage } from "smith-agent-harness"
 import { openWebHost, type WebHost } from "./host"
 
-interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null }
+interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null; unreadable?: boolean }
 interface LiveTurn {
   optimistic: string
   startCount: number
@@ -27,6 +27,7 @@ export function useChat() {
   const [error, setError] = useState("")
   const [runs, setRuns] = useState<Record<string, LiveTurn>>({})
   const agents = useRef(new Map<string, AgentRuntime>())
+  const unreadable = useRef(new Set<string>())
   const viewRevision = useRef(0)
   const directoryRevision = useRef(0)
   const [creating, setCreating] = useState(false)
@@ -35,7 +36,9 @@ export function useChat() {
   async function refreshDirectory(h: WebHost) {
     const version = ++directoryRevision.current
     const rows = unwrap(await h.chats.list())
-    if (version === directoryRevision.current) setSessions(rows)
+    if (version !== directoryRevision.current) return
+    setSessions(rows)
+    unreadable.current = new Set(rows.filter(row => row.unreadable).map(row => row.id))
     return rows
   }
 
@@ -46,8 +49,13 @@ export function useChat() {
       const [messages, status] = await Promise.all([h.chats.getHistory(sessionId), getSessionStatus(h.smith.sessions, sessionId)])
       if (version !== viewRevision.current || selected.current !== sessionId) return
       setView({ history: unwrap(messages), status: unwrap(status) })
+      if (unreadable.current.delete(sessionId)) await refreshDirectory(h)
     } catch (err) {
-      if (version === viewRevision.current) setError(errorText(err))
+      if (version === viewRevision.current) {
+        setView({ ...empty, unreadable: true })
+        setError(errorText(err))
+        await refreshDirectory(h).catch(() => {})
+      }
     } finally {
       if (version === viewRevision.current) setLoading(false)
     }
@@ -64,6 +72,18 @@ export function useChat() {
     if (sessionId) void loadView(h, sessionId)
   }
 
+  async function synchronize(h: WebHost, changed?: ReadonlySet<string>, external = false) {
+    const target = selected.current
+    const rows = await refreshDirectory(h)
+    if (!target || target !== selected.current) return
+    if (rows && !rows.some(row => row.id === target)) {
+      select(h, null)
+      if (external) setError("此对话已在其他窗口删除。")
+    } else if ((!changed || changed.has(target)) && !agents.current.has(target)) {
+      await loadView(h, target)
+    }
+  }
+
   useEffect(() => {
     let alive = true
     let opened: WebHost | undefined
@@ -72,7 +92,7 @@ export function useChat() {
       if (!alive) { h.close(); return }
       opened = h
       const rows = await refreshDirectory(h)
-      if (!alive) return
+      if (!alive || !rows) return
       setHost(h)
       const latest = h.selectedSession()
       select(h, rows.some(row => row.id === latest) ? latest : null)
@@ -96,8 +116,28 @@ export function useChat() {
 
   useEffect(() => {
     if (!host) return
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("smith-web-session-updates") : null
+    const dirty = new Set<string>()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const report = (err: unknown) => setError(errorText(err))
+    const onFocus = () => { void synchronize(host, undefined, true).catch(report) }
+    const onChange = (event: MessageEvent<unknown>) => {
+      if (typeof event.data !== "string") return
+      dirty.add(event.data)
+      if (timer !== undefined) return
+      timer = setTimeout(() => {
+        const ids = new Set(dirty)
+        dirty.clear()
+        timer = undefined
+        void synchronize(host, ids, true).catch(report)
+      }, 40)
+    }
+    channel?.addEventListener("message", onChange)
+    window.addEventListener("focus", onFocus)
     const unsubscribe = host.smith.events.subscribe((event: AgentEvent) => {
       if (!("sessionId" in event)) return
+      if (["session_created", "session_renamed", "session_deleted", "session_cleared", "session_saved",
+        "session_model_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
       if (event.type === "session_model_changed") {
         void refreshDirectory(host).catch(err => setError(errorText(err)))
         return
@@ -114,7 +154,12 @@ export function useChat() {
         return { ...previous, [target]: { ...entry, ...change } }
       })
     })
-    return () => { unsubscribe() }
+    return () => {
+      unsubscribe()
+      clearTimeout(timer)
+      window.removeEventListener("focus", onFocus)
+      channel?.close()
+    }
   }, [host])
 
   async function getOrCreate(h: WebHost, title?: string) {
@@ -130,27 +175,43 @@ export function useChat() {
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
-  async function perform(action: (agent: AgentRuntime) => Promise<Result<Outcome>>, text = "") {
-    if (!host || creatingRef.current) return
+  async function perform(action: (agent: AgentRuntime) => Promise<Result<Outcome>>, text = "", expectedModel?: ExpectedModel,
+    onTarget?: (target: string) => void) {
+    if (!host || creatingRef.current || id !== selected.current) return { accepted: false, target: id }
     let target: string | undefined
     let claimed = false
+    let accepted = false
     try {
       const startCount = view.history.length
       target = await getOrCreate(host, text.trim().slice(0, 44) || undefined)
-      if (agents.current.has(target)) return
-      const agent = host.open(target)
+      if (agents.current.has(target)) return { accepted: false, target }
+      onTarget?.(target)
+      const agent = host.open(target, expectedModel)
       agents.current.set(target, agent)
       claimed = true
       const key = target
       setRuns(previous => ({ ...previous, [key]: { optimistic: text, startCount, stream: "", progress: "Smith 正在思考" } }))
       setError("")
-      unwrap(await action(agent))
+      const result = await action(agent)
+      accepted = result.ok
+      if (!result.ok && text) {
+        // A provider may fail after the user's message has been checkpointed.
+        const history = await host.chats.getHistory(target)
+        const previousIds = new Set(view.history.map(row => row.id))
+        accepted = Boolean(history.ok && history.data.some(row =>
+          row.role === "user" && row.content === text && !previousIds.has(row.id)))
+      }
+      unwrap(result)
     } catch (err) {
       if (!target || selected.current === target) setError(errorText(err))
     } finally {
       if (target && claimed) {
         try {
-          await Promise.all([loadView(host, target), refreshDirectory(host)])
+          const rows = await refreshDirectory(host)
+          if (selected.current === target) {
+            if (rows && !rows.some(row => row.id === target)) { select(host, null); setError("此对话已被删除。") }
+            else await loadView(host, target)
+          }
         } catch (err) { if (selected.current === target) setError(errorText(err)) }
         agents.current.delete(target)
         const key = target
@@ -161,6 +222,7 @@ export function useChat() {
         })
       }
     }
+    return { accepted, target: target ?? id }
   }
 
   async function stop() {
@@ -173,12 +235,23 @@ export function useChat() {
   }
 
   async function changeModel(provider: string | null, name: string) {
-    if (!host) return
+    if (!host) return null
     const target = await getOrCreate(host)
     unwrap(provider ? await host.chats.setModel(target, provider, name) : await host.chats.setModel(target, null))
     await refreshDirectory(host)
+    return target
+  }
+  async function checkOperation(operationId: string) {
+    if (!host || !id || id !== selected.current || agents.current.has(id)) return null
+    try {
+      const result = unwrap(await host.open(id).checkOperation(operationId))
+      await loadView(host, id)
+      return selected.current === id ? result.status : null
+    } catch (err) { if (selected.current === id) setError(errorText(err)); return null }
   }
   return { host, id, sessions, view, loading, error, setError, live: id ? runs[id] : undefined, creating,
     select: (target: string | null) => { if (host) select(host, target) },
-    perform, stop, changeModel, refresh: () => host && refreshDirectory(host).catch(err => setError(errorText(err))) }
+    isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation,
+    refreshSession: async (target: string) => { if (host) await synchronize(host, new Set([target])) },
+    refresh: () => host && refreshDirectory(host).catch(err => setError(errorText(err))) }
 }

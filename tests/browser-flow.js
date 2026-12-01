@@ -1,5 +1,7 @@
 // Served only by browser.test.mjs. The iframe loads the production bundle under its Pages base path.
-const frame = document.querySelector("iframe")
+import { verifyRecovery } from "./recovery-flow.js"
+
+let frame = document.querySelector("iframe")
 const doc = () => frame.contentDocument
 const visible = element => element.getClientRects().length > 0
 const elements = selector => Array.from(doc().querySelectorAll(selector)).filter(visible)
@@ -148,6 +150,73 @@ async function expectReply(prompt, service, model) {
     "Unexpected endpoint or model for " + prompt)
 }
 
+async function checkPeerAndDrafts() {
+  const primary = frame
+  const peer = window.open("/smith-web/", "_blank")
+  expect(peer, "Could not open another workspace window")
+  const second = { get contentDocument() { return peer.document }, contentWindow: peer }
+  const composer = () => elements('textarea[aria-label="消息"]')[0]
+  try {
+    frame = second
+    await until(() => button("管理当前对话")?.innerText.includes("stream fixture"), "Peer did not restore the same session")
+    await pin("Beta", "shared-model")
+    frame = primary
+    await until(() => button("切换模型")?.innerText.includes("Beta · shared-model"), "Pinned model did not update across windows")
+    await expectReply("peer routing fixture", "beta", "shared-model")
+    await pin("Alpha", "alternate")
+    await send("partial fixture")
+    await until(() => button("继续生成") && contains("Unfinished fixture answer"), "Truncated answer disappeared")
+    await reload()
+    await until(() => button("复制回复") && button("继续生成") && contains("Unfinished fixture answer"), "Partial answer did not survive reload")
+    await click("继续生成")
+    await until(() => !button("继续生成") && !button("停止生成") && contains("alpha / alternate / 请从上一条回复截断的地方继续。"), "Continue did not use the current model")
+    await send("generation fails after acceptance")
+    await until(() => !button("停止生成") && contains("model_not_found") && contains("generation fails after acceptance"), "Missing recorded prompt on provider error")
+    expect(!composer().value, "A recorded user message was restored to the draft")
+    await reload()
+    await until(() => contains("generation fails after acceptance") && composer()?.value === "",
+      "Reload restored a draft after its user message was recorded")
+    frame.contentWindow.sessionStorage.setItem("smith-web-tab-drafts-v1", "{invalid JSON")
+    await reload()
+    await until(() => button("管理当前对话")?.innerText.includes("stream fixture") && composer() && !composer().disabled,
+      "A corrupt draft prevented the session from loading")
+    setValue(composer(), "unsent primary draft")
+    await reload()
+    await until(() => button("管理当前对话")?.innerText.includes("stream fixture") && composer()?.value === "unsent primary draft",
+      "Reload dropped an unsent session draft")
+    expect(!Object.values(localStorage).some(value => value.includes("unsent primary draft")), "A tab draft leaked to persistent storage")
+    frame = second
+    expect(composer()?.value === "", "Another window inherited a later draft edit")
+    await click("新对话")
+    await expectReply("peer disposable", "beta", "shared-model")
+    frame = primary
+    await click("管理对话：peer disposable")
+    await click("清空历史")
+    await click("确认清空")
+    await until(() => !elements("dialog[open]").length, "Clear dialog did not close")
+    expect(composer().value === "unsent primary draft", "Clearing a background session discarded this draft")
+    frame = second
+    await until(() => contains("从一个任务开始") && !contains("beta / shared-model / peer disposable"), "Peer kept a cleared transcript")
+    frame = primary
+    await click("管理对话：peer disposable")
+    await click("删除对话")
+    await click("确认删除")
+    await until(() => !button("管理对话：peer disposable"), "Deleted session remained in sidebar")
+    expect(composer().value === "unsent primary draft", "Deleting a background session discarded this draft")
+    await click("新对话")
+    await until(() => composer()?.value === "", "New conversation inherited another session's draft")
+    setValue(composer(), "draft for an uncreated session")
+    await reload()
+    await until(() => !button("管理当前对话") && composer()?.value === "draft for an uncreated session",
+      "Reload dropped the new conversation draft")
+    await click("stream fixture")
+    await until(() => composer()?.value === "unsent primary draft", "Navigating discarded the unsent draft")
+    setValue(composer(), "")
+    frame = second
+    await until(() => !button("管理当前对话") && contains("其他窗口删除"), "Stale window still targets a deleted session")
+  } finally { peer.close(); frame = primary }
+}
+
 async function checkLegacyMigration(api) {
   // Start another installation on this ephemeral test origin, populated exactly like v0.1.
   const unload = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }))
@@ -168,6 +237,54 @@ async function checkLegacyMigration(api) {
   frame.src = "/smith-web/"
   await until(() => button("切换模型")?.innerText.includes("alternate"), "Legacy provider was not restored at startup")
   await expectReply("legacy migration", "alpha", "alternate")
+}
+
+async function checkIsolatedReadFailure() {
+  const original = button("管理当前对话").innerText.trim()
+  await click("新对话")
+  await click("切换模型")
+  await click("本地演示 · Smith Local")
+  await until(() => button("管理当前对话") && !elements(".model-pop").length, "Missing disposable conversation")
+  const id = frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
+  const fixture = "Unreadable fixture"
+  await click("管理当前对话")
+  setValue(field("对话名称"), fixture)
+  await click("保存名称")
+  await until(() => button("管理当前对话")?.innerText.trim() === fixture, "Could not name disposable conversation")
+  await click(original)
+  const db = await new Promise((resolve, reject) => {
+    const open = indexedDB.open("smith-web")
+    open.onsuccess = () => resolve(open.result)
+    open.onerror = () => reject(open.error)
+  })
+  const key = "smith:session:" + id
+  const replace = value => new Promise((resolve, reject) => {
+    const tx = db.transaction("kv", "readwrite")
+    tx.oncomplete = resolve
+    tx.onabort = () => reject(tx.error)
+    tx.objectStore("kv").put(value, key)
+  })
+  try {
+    const old = await new Promise((resolve, reject) => {
+      const read = db.transaction("kv").objectStore("kv").get(key)
+      read.onsuccess = () => resolve(read.result)
+      read.onerror = () => reject(read.error)
+    })
+    await replace({ format: "unrecognized" })
+    await reload()
+    await until(() => button("管理当前对话")?.innerText.trim() === original, "One unreadable record broke the whole workspace")
+    await click(fixture)
+    await until(() => button("重新读取") && contains("暂时无法读取"), "Unreadable conversation was treated as empty")
+    expect(button("新对话"), "New chat disabled by an unrelated unreadable conversation")
+    await replace(old)
+    await click("重新读取")
+    await until(() => !button("重新读取") && button("切换模型") && contains("从一个任务开始"), "The recovered conversation stayed locked")
+  } finally { db.close() }
+  await click("管理当前对话")
+  await click("删除对话")
+  await click("确认删除")
+  await until(() => !button("管理当前对话"), "Recovered fixture remained selected after deletion")
+  await click(original)
 }
 
 async function main() {
@@ -250,6 +367,9 @@ async function main() {
   await pin("Alpha", "alternate")
   await reload()
   await expectReply("switch back to alpha", "alpha", "alternate")
+  await checkPeerAndDrafts()
+  await verifyRecovery({ frame, until, click, button, elements, contains, expect })
+  await checkIsolatedReadFailure()
 
   frame.style.width = "390px"
   await until(() => doc().documentElement.clientWidth === 390, "Mobile viewport did not resize")

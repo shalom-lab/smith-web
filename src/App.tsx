@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { ApprovalRequest, History, Questions, TextMessage } from "./Conversation"
+import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
 import { FilesPanel, SettingsPanel } from "./Panels"
 import { useChat } from "./useChat"
 import { ChatSettings } from "./ChatSettings"
+import { useTabDrafts } from "./drafts"
+import { routeKey } from "./host"
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
 const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
@@ -41,9 +43,33 @@ const noSubscription = () => () => {}
 export default function App() {
   const chat = useChat()
   const { host, id, view, live, loading } = chat
-  const [draft, setDraft] = useState("")
+  const [drafts, setDrafts] = useTabDrafts()
+  const draftKey = id ?? "new"
+  const entry = drafts[draftKey]
+  const draft = entry?.afterMessage !== undefined && live ? "" : entry?.text ?? ""
+  const setDraft = (text: string) => setDrafts(all => {
+    if (text) return { ...all, [draftKey]: { text } }
+    const { [draftKey]: previous, ...other } = all
+    return previous ? other : all
+  })
+  useEffect(() => {
+    if (!id || loading || entry?.afterMessage === undefined) return
+    const start = entry.afterMessage === null ? 0 : view.history.findIndex(row => row.id === entry.afterMessage) + 1
+    if (!start && entry.afterMessage !== null) return
+    if (view.history.slice(start).some(row => row.role === "user" && row.content === entry.text.trim())) {
+      setDrafts(all => {
+        if (all[id] !== entry) return all
+        const { [id]: _delivered, ...other } = all
+        return other
+      })
+    }
+  }, [id, entry, view.history, loading, setDrafts])
   const [sidebar, setSidebar] = useState(false)
   const [panel, setPanel] = useState<Panel>(null)
+  const [managedId, setManagedId] = useState<string | null>(null)
+  const managedSession = chat.sessions.find(row => row.id === managedId)
+  const managementTrigger = useRef<HTMLElement | null>(null)
+  const composerSelection = useRef<{ id: string | null; start: number; end: number } | null>(null)
   const [modelMenu, setModelMenu] = useState(false)
   const [switchingModel, setSwitchingModel] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -60,14 +86,16 @@ export default function App() {
   const provider = settings?.providers.find(item => item.id === providerId)
   const demo = !providerId || providerId === "demo"
   const modelLabel = demo ? "Smith Local" : (provider?.name ?? "提供方已移除") + " · " + modelName
+  const expectedModel = { providerId: providerId ?? "demo", modelName: modelName ?? "smith-local",
+    ...(provider && { routeKey: routeKey(provider) }) }
   const status = view.status
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
-  const locked = loading || Boolean(live) || waiting || chat.creating || switchingModel || !host
-  const welcome = !loading && !view.history.length && !live && !waiting
+  const locked = loading || Boolean(live) || waiting || chat.creating || switchingModel || view.unreadable || !!session?.unreadable || !host
+  const last = view.history.at(-1)
+  const welcome = !view.unreadable && !loading && !view.history.length && !live && !waiting
 
   function choose(target: string | null) {
     chat.select(target)
-    setDraft("")
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
@@ -77,12 +105,51 @@ export default function App() {
     setSidebar(false)
     setModelMenu(false)
   }
-  function send() {
-    const message = draft.trim()
+  function manage(target: string, trigger: HTMLElement) {
+    managementTrigger.current = trigger
+    setManagedId(target)
+    showPanel("chat")
+  }
+  function rememberCaret() {
+    const field = input.current
+    composerSelection.current = field && document.activeElement === field
+      ? { id, start: field.selectionStart, end: field.selectionEnd } : null
+  }
+  function closeManagement() {
+    setPanel(null)
+    setManagedId(null)
+    const caret = composerSelection.current
+    composerSelection.current = null
+    requestAnimationFrame(() => {
+      if (caret && caret.id === id && managedId !== id && input.current) {
+        input.current.focus()
+        input.current.setSelectionRange(caret.start, caret.end)
+      } else if (managementTrigger.current?.isConnected && getComputedStyle(managementTrigger.current).visibility === "visible") managementTrigger.current.focus()
+      else if (openDrawer.current?.offsetParent) openDrawer.current.focus()
+      else input.current?.focus()
+    })
+  }
+  useEffect(() => {
+    if (panel === "chat" && !managedSession) closeManagement()
+  }, [panel, managedSession])
+  async function send(continuation = false) {
+    const message = continuation ? "请从上一条回复截断的地方继续。" : draft.trim()
     if (locked || !message) return
-    setDraft("")
     atBottom.current = true
-    void chat.perform(agent => agent.run(message), message)
+    const submitted = { text: draft, afterMessage: last?.id ?? null }
+    const { accepted, target } = await chat.perform(agent => agent.run(message), message, expectedModel, target => {
+      if (continuation) return
+      setDrafts(all => {
+        if (all[draftKey] !== entry) return all
+        const { [draftKey]: _sent, ...other } = all
+        return { ...other, [target]: submitted }
+      })
+    })
+    if (!continuation && target) setDrafts(all => {
+      if (all[target] !== submitted) return all
+      const { [target]: _sent, ...other } = all
+      return accepted ? other : { ...other, [target]: { text: submitted.text } }
+    })
   }
   useEffect(() => {
     const element = streamBox.current
@@ -124,7 +191,14 @@ export default function App() {
   async function changeModel(provider: string | null, name = "") {
     setModelMenu(false)
     setSwitchingModel(true)
-    try { await chat.changeModel(provider, name) }
+    try {
+      const target = await chat.changeModel(provider, name)
+      if (!id && target) setDrafts(all => {
+        if (!all.new) return all
+        const { new: freshDraft, ...existing } = all
+        return { ...existing, [target]: existing[target] || freshDraft }
+      })
+    }
     catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
     finally { setSwitchingModel(false) }
   }
@@ -142,7 +216,11 @@ export default function App() {
       <section className="history-nav"><h2>最近对话</h2>
         {chat.sessions.length ? <ul>{chat.sessions.map(row => <li key={row.id}><button
           title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
-          onClick={() => choose(row.id)} disabled={chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span></button></li>)}</ul>
+          onClick={() => choose(row.id)} disabled={chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
+          {row.unreadable && <small className="chat-unreadable">读取失败</small>}</button>
+          <button type="button" className="chat-more" aria-label={"管理对话：" + row.title} title={"管理对话：" + row.title}
+            aria-haspopup="dialog" disabled={chat.creating} onPointerDown={rememberCaret}
+            onClick={e => manage(row.id, e.currentTarget)}>⋯</button></li>)}</ul>
           : <p className="empty-sessions">{loading ? "正在读取…" : "还没有对话"}</p>}
       </section>
       <div className="sidebar-foot">
@@ -154,7 +232,7 @@ export default function App() {
     <main className="main-pane"><header className="workspace-header">
       <div className="headline"><button ref={openDrawer} className="mobile-menu icon-button" aria-label="打开导航" onClick={() => setSidebar(true)}><Icon name="panel"/></button>
         <span className="workspace-symbol"><Icon name="panel" size={16}/></span><span className="workspace-label">工作台</span>
-        <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" title="管理当前对话" onClick={() => showPanel("chat")}>
+        <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
       <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
     </header>
@@ -162,22 +240,29 @@ export default function App() {
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
         {loading && !live && <p className="loading" role="status">正在加载工作区…</p>}
         {welcome && <Welcome demo={demo} onPick={text => { setDraft(text); input.current?.focus() }}/>}
+        {view.unreadable && <p className="notice">暂时无法读取这段对话。
+          <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
         <History messages={view.history}/>
+        {!live && last?.role === "assistant" && last.stopReason === "length" &&
+          <button type="button" className="secondary continue-reply" disabled={locked} onClick={() => void send(true)}>继续生成</button>}
         {live && <>{live.optimistic && view.history.length <= live.startCount && <TextMessage user text={live.optimistic}/>}
           <TextMessage text={live.stream} progress={live.progress}/></>}
         {!live && status?.status === "waiting_user_reply" && <Questions key={status.pending.callId} pending={status.pending}
-          onAnswer={answers => void chat.perform(agent => agent.resume(status.pending.callId, answers))} onStop={() => void chat.stop()}/>}
+          onAnswer={answers => void chat.perform(agent => agent.resume(status.pending.callId, answers), "", expectedModel)} onStop={() => void chat.stop()}/>}
         {!live && status?.status === "waiting_approval" && <ApprovalRequest pending={status.pending}
-          onDecide={allow => void chat.perform(agent => allow ? agent.approve(status.pending.approvalId) : agent.deny(status.pending.approvalId))}/>}
+          onDecide={allow => void chat.perform(agent => allow ? agent.approve(status.pending.approvalId) : agent.deny(status.pending.approvalId), "", expectedModel)}/>}
         {!live && status?.status === "unfinished" && <p className="notice">此轮执行尚未结束。
           <button className="text-action" onClick={() => void chat.stop()}>停止此轮</button></p>}
+        {status?.unresolvedOperations?.map(op => <OperationRecovery key={op.operationId} toolName={op.toolName}
+          disabled={locked || status.status !== "idle"} onCheck={() => chat.checkOperation(op.operationId)}
+          onRetry={() => chat.perform(agent => agent.retryOperation(op.operationId, { requireNotCompleted: true }), "", expectedModel)}/>)}
       </div>
     </div>
     <div className="composer-wrap"><div className="composer-inner">
       {chat.error && <div className="error-bar" role="alert"><span>{chat.error}</span>
         <button className="icon-button" aria-label="关闭提示" onClick={() => chat.setError("")}><Icon name="x" size={14}/></button></div>}
       <form className="composer" onSubmit={e => { e.preventDefault(); send() }}>
-        <textarea rows={1} ref={input} aria-label="消息" placeholder={waiting ? "请先完成上方的确认，再继续对话…" : "给 Smith 发送消息…"}
+        <textarea rows={1} ref={input} disabled={!host || loading} aria-label="消息" placeholder={waiting ? "请先完成上方的确认，再继续对话…" : "给 Smith 发送消息…"}
           value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); send() }
           }}/>
@@ -212,10 +297,16 @@ export default function App() {
     </div></div></main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "files" && host && <FilesPanel host={host} onClose={() => setPanel(null)}/>}
-    {panel === "chat" && session && host && <ChatSettings host={host} session={session} idle={!loading && !live && status?.status === "idle"}
-      hasMessages={view.history.length > 0} onClose={() => setPanel(null)} onSaved={() => { void chat.refresh() }}
-      onCleared={() => { chat.select(session.id); void chat.refresh() }}
-      onDeleted={() => { choose(null); void chat.refresh() }}/>}
+    {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
+      active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
+        idle: !loading && !live && status?.status === "idle", hasMessages: view.history.length > 0
+      } : undefined} onClose={closeManagement} onChanged={removed => {
+        if (removed) setDrafts(all => {
+          const { [managedSession.id]: _discarded, ...other } = all
+          return other
+        })
+        void chat.refreshSession(managedSession.id)
+      }}/>}
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
