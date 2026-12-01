@@ -3,7 +3,7 @@ import { getSessionStatus, type AgentEvent, type AgentRuntime, type Outcome, typ
   type ContextUsageSnapshot, type ExpectedModel, type Project, type SessionStatus, type StoredMessage } from "smith-agent-harness"
 import { openWebHost, type WebHost } from "./host"
 
-interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null; unreadable?: boolean }
+interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null; readError?: string }
 interface LiveTurn {
   optimistic: string
   startCount: number
@@ -64,15 +64,18 @@ export function useChat() {
   async function loadView(h: WebHost, sessionId: string) {
     if (selected.current !== sessionId) return
     const version = ++viewRevision.current
+    let checkpoint: SessionStatus | null = null
     try {
-      const [messages, status] = await Promise.all([h.chats.getHistory(sessionId), getSessionStatus(h.smith.sessions, sessionId)])
+      const [messages, status] = await Promise.all([h.chats.getHistory(sessionId),
+        getSessionStatus(h.smith.sessions, sessionId, { includeMessageCount: true })])
       if (version !== viewRevision.current || selected.current !== sessionId) return
-      setView({ history: unwrap(messages), status: unwrap(status) })
+      checkpoint = unwrap(status)
+      setView({ history: unwrap(messages), status: checkpoint })
       if (unreadable.current.delete(sessionId)) await refreshDirectory(h)
     } catch (err) {
       if (version === viewRevision.current) {
-        setView({ ...empty, unreadable: true })
-        setError(errorText(err))
+        // An idle head is enough to offer confirmed cleanup even if an older page is unreadable.
+        setView({ history: [], status: checkpoint?.status === "idle" ? checkpoint : null, readError: errorText(err) || "读取失败" })
         await refreshDirectory(h).catch(() => {})
       }
     } finally {

@@ -137,12 +137,17 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
           assert.equal(result.ok, true, last.content)
           emit({ content: prompt === "read fixture" ? "Read back: " + result.data.text : "File saved." })
         }
-      } else if (prompt === "write fixture" || prompt === "read fixture" || projectRootId) {
+      } else if (prompt === "edit project fixture" || prompt === "write fixture" || prompt === "read fixture" || projectRootId) {
         const write = prompt === "write fixture" || !!projectRootId
-        const name = write ? "write_file" : "read_file"
+        const edit = prompt === "edit project fixture"
+        const name = edit ? "edit_file" : write ? "write_file" : "read_file"
         const available = body.tools.some(tool => tool.function.name === name)
         assert.ok(available || completedCall?.function.name !== "expand_tool", "requested tool was not expanded")
-        const args = !available ? { name } : projectRootId
+        const previousRead = edit && body.messages.filter(row => row.role === "tool")
+          .map(row => JSON.parse(row.content).data).findLast(data => data?.path === "hello.txt" && typeof data.text === "string")
+        if (edit) assert.ok(previousRead?.revision, "The model did not receive the previous read revision")
+        const args = !available ? { name } : edit
+          ? { path: "hello.txt", expectedRevision: previousRead.revision, oldText: "Smith", newText: "the team" } : projectRootId
           ? { rootId: projectRootId, path: "pending.txt", text: "old approval", expectedRevision: null } : write
           ? { path: "hello.txt", text: "Hello from Smith", expectedRevision: null } : { path: "hello.txt" }
         emit({ tool_calls: [{ index: 0, id: crypto.randomUUID(), type: "function",

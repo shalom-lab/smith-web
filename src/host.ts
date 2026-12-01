@@ -49,7 +49,7 @@ export async function openWebHost() {
   const events = new EventBus()
   const owner = new BrowserOwnership(databaseName)
   const models = new BrowserModelSettings(localStorage, store, owner, events)
-  const workspaces = new WebWorkspaces(databaseName, store, owner)
+  const workspaces = new WebWorkspaces(databaseName, store, owner, events)
   const projects = new ProjectManager(store, owner, events)
   const projectViews = new ProjectWorkspaces(projects, workspaces)
   const runtimes = new Map<string | WebWorkspace, Smith>()
@@ -112,7 +112,7 @@ export async function openWebHost() {
     for (const name of ["list_roots", "list_files", "read_file", "search_history", "read_message", "list_notes", "read_note", "plan",
       "list_prompt_presets", "read_prompt_preset", "report_status", "read_diagnostics"])
       grants.set(name, "discoverable")
-    for (const name of ["write_file", "save_note"])
+    for (const name of ["write_file", "edit_file", "save_note"])
       grants.set(name, { visibility: "discoverable", permission: "ask" })
 
     function open(location: ChatLocation, sessionId: string, requireExisting: boolean, expectedModel?: ExpectedModel) {

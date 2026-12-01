@@ -1,5 +1,5 @@
-import { BrowserDirectoryWorkspaceFiles, StorageWorkspaceFiles, failure, success,
-  type IStorage, type Result, type SessionOwnership, type WorkspaceEntry, type WorkspaceFiles } from "smith-agent-harness"
+import { BrowserDirectoryWorkspaceFiles, StorageWorkspaceFiles, emitSafely, failure, success, withWorkspaceEvents,
+  type EventSink, type IStorage, type Result, type SessionOwnership, type WorkspaceEntry, type WorkspaceFiles } from "smith-agent-harness"
 
 export const virtualWorkspaceId = "browser-workspace"
 
@@ -13,6 +13,7 @@ export interface WebWorkspace {
   readonly id: string
   readonly name: string
   readonly kind: "virtual" | "directory"
+  readonly connected: boolean
   readonly files: WorkspaceFiles
   listDirectory(directory: string, signal: AbortSignal): Promise<Result<WorkspaceEntry[]>>
   listPaths(signal: AbortSignal): Promise<Result<string[]>>
@@ -50,8 +51,25 @@ export class WebWorkspaces {
   private db?: Promise<IDBDatabase>
   private closed = false
   private releaseScratch?: () => void
+  private readonly changes?: BroadcastChannel
 
-  constructor(private readonly dbName: string, private readonly store: IStorage, private readonly owner: SessionOwnership) {}
+  constructor(private readonly dbName: string, private readonly store: IStorage, private readonly owner: SessionOwnership,
+    private readonly events: EventSink) {
+    if (typeof BroadcastChannel === "function") {
+      this.changes = new BroadcastChannel(dbName + "-workspace-files")
+      this.changes.onmessage = ({ data }: MessageEvent<unknown>) => {
+        if (typeof data === "string" && this.known.get(data)?.connected)
+          emitSafely(events, { type: "workspace_files_changed", workspaceId: data, detail: "工作区文件已更新" })
+      }
+    }
+  }
+
+  private observe(files: WorkspaceFiles, id: string) {
+    return withWorkspaceEvents(files, id, { emit: event => {
+      emitSafely(this.events, event)
+      this.changes?.postMessage(id)
+    } })
+  }
 
   newScratchId() { return "virtual-" + crypto.randomUUID() }
 
@@ -79,7 +97,8 @@ export class WebWorkspaces {
 
   private virtualWorkspace(id: string): WebWorkspace {
     const files = new StorageWorkspaceFiles(this.store, id, this.owner)
-    return { id, name: id === virtualWorkspaceId ? "原浏览器工作区" : "浏览器工作区", kind: "virtual", files,
+    return { id, name: id === virtualWorkspaceId ? "原浏览器工作区" : "浏览器工作区", kind: "virtual",
+      connected: true, files: this.observe(files, id),
       listPaths: signal => files.listPaths(signal), listDirectory: (dir, signal) => files.listDirectory(dir, signal),
       requestAccess: async () => success(undefined) }
   }
@@ -92,15 +111,21 @@ export class WebWorkspaces {
     })
   }
 
-  close() { this.closed = true; this.releaseScratch?.(); void this.db?.then(db => db.close(), () => {}); this.known.clear() }
+  close() {
+    this.closed = true
+    this.releaseScratch?.()
+    this.changes?.close()
+    void this.db?.then(db => db.close(), () => {})
+    this.known.clear()
+  }
 
   private remember({ id, handle }: DirectoryStore): WebWorkspace {
     const existing = this.known.get(id)
-    if (existing?.files instanceof BrowserDirectoryWorkspaceFiles) return existing
+    if (existing?.connected) return existing
     if (!id || this.isVirtual(id) || handle?.kind !== "directory" || typeof handle.getFileHandle !== "function")
       throw new Error("保存的目录句柄无效")
     const files = new BrowserDirectoryWorkspaceFiles(handle, id, this.owner)
-    const mount: WebWorkspace = { id, name: handle.name, kind: "directory", files,
+    const mount: WebWorkspace = { id, name: handle.name, kind: "directory", connected: true, files: this.observe(files, id),
       listDirectory: (dir, signal) => files.listDirectory(dir, signal),
       listPaths: async () => failure("请按目录浏览本地文件夹", 400),
       async requestAccess(mode = "readwrite") {
@@ -114,7 +139,7 @@ export class WebWorkspaces {
   }
 
   isBound(id: string) {
-    return this.isVirtual(id) || this.known.get(id)?.files instanceof BrowserDirectoryWorkspaceFiles
+    return this.isVirtual(id) || this.known.get(id)?.connected === true
   }
 
   for(id = virtualWorkspaceId): WebWorkspace {
@@ -126,7 +151,7 @@ export class WebWorkspaces {
       return workspace
     }
     const files = { readText: async () => unavailable(), writeText: async () => unavailable(), listDirectory: async () => unavailable() }
-    const disconnected: WebWorkspace = { id, kind: "directory", name: "未连接的本地文件夹", files,
+    const disconnected: WebWorkspace = { id, kind: "directory", name: "未连接的本地文件夹", connected: false, files,
       listDirectory: files.listDirectory, listPaths: async () => unavailable(), requestAccess: async () => unavailable() }
     this.known.set(id, disconnected)
     return disconnected

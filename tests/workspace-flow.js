@@ -12,7 +12,7 @@ async function readText(directory, path) {
   return (await handle.getFile()).text()
 }
 
-export async function verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, send, reload, contains, expect, until }) {
+export async function verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, send, reload, contains, expect, until, setValue }) {
   const currentId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
   // The runner owns the verification handles so that reloading the application keeps their realm alive.
   const root = await navigator.storage.getDirectory()
@@ -35,6 +35,25 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   await click("chapters")
   await click("one.md")
   await until(() => elements(".sw-file-editor textarea")[0]?.value === "under chapters", "Directory editor read the wrong file")
+  const editor = () => elements(".sw-file-editor textarea")[0]
+  setValue(editor(), "my unsaved edit")
+  await seedText(child, "one.md", "edited outside Smith")
+  await click("保存文件")
+  await until(() => button("另存为新文件") && !button("保存文件") && editor().value === "my unsaved edit",
+    "An external edit did not preserve the draft and offer conflict recovery")
+  await click("另存为新文件")
+  setValue(elements(".sw-file-editor input")[0], "chapters/recovered.md")
+  await click("保存文件")
+  await until(() => button("recovered.md") && elements(".sw-file-editor input")[0].disabled, "The draft copy was not committed")
+  expect(await readText(child, "recovered.md") === "my unsaved edit", "Saving a copy discarded the draft")
+  expect(await readText(child, "one.md") === "edited outside Smith", "Conflict recovery overwrote the external edit")
+  await child.removeEntry("recovered.md")
+  frame.contentWindow.dispatchEvent(new frame.contentWindow.Event("focus"))
+  await until(() => contains("原文件已移除") && !button("recovered.md") && button("下载到本机") && editor().value === "my unsaved edit",
+    "Refreshing a deleted file left stale content presented as saved")
+  await click("另存为新文件")
+  await click("保存文件")
+  await until(() => button("recovered.md") && !button("另存为新文件"), "Could not restore a removed file from its retained contents")
   await click("上一级")
   await until(() => button("chapters") && !button("one.md"), "Parent directory listing did not recover")
   await send("写入 draft.md\nOnly project A")

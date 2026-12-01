@@ -21,7 +21,7 @@ export class ProjectWorkspaces {
     const listDirectory: WebWorkspace["listDirectory"] = (dir, signal) =>
       guarded("read", bound => bound.listDirectory(dir, signal))
     const workspace: WebWorkspace = {
-      id, kind: mount.kind, name: root.label, listDirectory,
+      id, kind: mount.kind, connected: mount.connected, name: root.label, listDirectory,
       files: {
         listDirectory,
         readText: (path, signal) => guarded("read", bound => bound.files.readText(path, signal)),

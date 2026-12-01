@@ -67,6 +67,35 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "A second project chat did not share the file")
   expect(sessionId() !== writer && !contains("File saved."), "Two project chats shared a transcript")
 
+  await openWorkspace()
+  await click("hello.txt")
+  await until(() => editor()?.value === "Hello from Smith", "Original project file was unreadable")
+  const observer = frame.contentWindow.open("/smith-web/", "_blank")
+  expect(observer, "Could not open another view of the workspace")
+  try {
+    const otherEditor = () => observer.document.querySelector("#workspace-files .sw-file-editor textarea")
+    const otherButton = label => [...observer.document.querySelectorAll("button")]
+      .find(el => el.getClientRects().length && !el.disabled && (el.getAttribute("aria-label") || el.innerText).trim() === label)
+    const otherChat = await until(() => otherButton("write fixture"), "The peer could not select another project chat")
+    otherChat.click()
+    const otherFile = await until(() => otherButton("hello.txt"), "The peer could not see its project file")
+    otherFile.click()
+    await until(() => otherEditor()?.value === "Hello from Smith", "The peer did not open the original contents")
+    await send("edit project fixture")
+    await until(() => button("批准执行") && contains("the team"), "A scoped file edit was missing its approval preview")
+    expect(otherEditor().value === "Hello from Smith", "A preview changed the shared file")
+    await click("批准执行")
+    await until(() => otherEditor()?.value === "Hello from the team" && editor()?.value === "Hello from the team" && !button("停止生成"),
+      "An approved tool edit did not refresh both project chats")
+    const textarea = otherEditor()
+    Object.getOwnPropertyDescriptor(observer.HTMLTextAreaElement.prototype, "value").set.call(textarea, "Peer draft")
+    textarea.dispatchEvent(new observer.Event("input", { bubbles: true }))
+    setValue(editor(), "Manual update")
+    await click("保存文件")
+    await until(() => otherEditor()?.value === "Peer draft" && observer.document.querySelector(".sw-file-editor button[type=submit]")?.disabled,
+      "A manual write in another tab overwrote a dirty draft or failed to signal a conflict")
+  } finally { observer.close() }
+
   // The runner retains the directory handle while the app reloads and restores its pending operation.
   const storage = await navigator.storage.getDirectory()
   const folder = await storage.getDirectoryHandle("reference", { create: true })

@@ -130,9 +130,9 @@ export default function App() {
     ...(provider && { routeKey: routeKey(provider) }) }
   const status = view.status
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
-  const locked = loading || projectClosed || Boolean(live) || waiting || chat.creating || switchingModel || view.unreadable || !!session?.unreadable || !host
+  const locked = loading || projectClosed || Boolean(live) || waiting || chat.creating || switchingModel || !!view.readError || !!session?.unreadable || !host
   const last = view.history.at(-1)
-  const welcome = !projectClosed && !view.unreadable && !loading && !view.history.length && !live && !waiting
+  const welcome = !projectClosed && !view.readError && !loading && !view.history.length && !live && !waiting
 
   function toggleNavigation() {
     if (narrowNavigation) {
@@ -377,7 +377,7 @@ export default function App() {
         {projectClosed && <p className="notice">{project?.archived ? "项目已归档，可在此查看对话历史。" : "此项目当前不可用，已保留对话历史。"}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
         {welcome && <Welcome demo={demo} onPick={text => { setDraft(text); input.current?.focus() }}/>}
-        {view.unreadable && <p className="notice">暂时无法读取这段对话。
+        {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
         <History messages={view.history}/>
         {!live && last?.role === "assistant" && last.stopReason === "length" &&
@@ -433,7 +433,7 @@ export default function App() {
           workspaceId={workspaceId} projectId={projectId}
           textOnly={Boolean(modelName && provider?.textOnlyModels.includes(modelName))}
           snapshot={live?.contextUsage === undefined ? status?.contextUsage : live.contextUsage}
-          available={Boolean(host && !projectClosed && (live || !loading) && !view.unreadable && !session?.unreadable)}
+          available={Boolean(host && !projectClosed && (live || !loading) && !view.readError && !session?.unreadable)}
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
     </div></div></main>
@@ -449,7 +449,7 @@ export default function App() {
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
-        idle: !loading && !live && status?.status === "idle", hasMessages: view.history.length > 0
+        idle: !loading && !live && status?.status === "idle", hasMessages: (status?.messageCount ?? view.history.length) > 0
       } : undefined} onClose={closeManagement} onChanged={removed => {
         if (removed) setDrafts(all => {
           const { [managedSession.id]: _discarded, ...other } = all

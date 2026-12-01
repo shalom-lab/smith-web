@@ -195,7 +195,10 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
   </Drawer>
 }
 
-export interface FileDraft { path: string; text: string; savedText: string; revision: string | null }
+export interface FileDraft {
+  path: string; text: string; savedText: string; revision: string | null
+  conflict?: "changed" | "missing"
+}
 const blankDraft: FileDraft = { path: "", text: "", savedText: "", revision: null }
 type Workspace = ReturnType<WebHost["workspaceFor"]>
 interface FilesProps extends PanelProps {
@@ -210,7 +213,8 @@ interface FilesProps extends PanelProps {
   onOpenDirectory: () => Promise<void>
   onBrowserWorkspace: () => void
 }
-const isDirty = (draft: FileDraft | null) => draft && (draft.text !== draft.savedText || (draft.revision === null && Boolean(draft.path)))
+const isDirty = (draft: FileDraft | null) => draft && (draft.text !== draft.savedText || draft.conflict === "missing" ||
+  (draft.revision === null && Boolean(draft.path)))
 
 export function FilesPanel({ host, workspace, project, root, onSelectRoot, drafts, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const [directory, setDirectory] = useState("")
@@ -223,10 +227,14 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [listingError, setListingError] = useState("")
+  const [readError, setReadError] = useState("")
   const [loading, setLoading] = useState(true)
   const version = useRef(0)
   const scope = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const pathField = useRef<HTMLInputElement>(null)
+  const physicalId = root?.workspaceId ?? workspace.id
   const native = workspace.kind === "directory"
   const readonly = root?.mode === "read-only"
   const hierarchical = native || !!project
@@ -237,8 +245,8 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
     const result = hierarchical ? await workspace.listDirectory(directory, signal) : await workspace.listPaths(signal)
     if (signal.aborted || request !== version.current) return
     setLoading(false)
-    if (result.ok) setEntries(result.data.map(entry => typeof entry === "string" ? { path: entry, kind: "file" as const } : entry))
-    else { setEntries([]); setError(result.msg) }
+    setListingError(result.ok ? "" : result.msg)
+    setEntries(result.ok ? result.data.map(entry => typeof entry === "string" ? { path: entry, kind: "file" as const } : entry) : [])
   }, [workspace, hierarchical, directory])
   useEffect(() => {
     const controller = new AbortController()
@@ -257,20 +265,28 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
     let request = 0
     async function refreshEditor() {
       const current = ++request
-      if (!path || !revision) return
+      if (!path || !revision) { setReadError(""); return }
       const latest = await workspace.files.readText(path, controller.signal)
-      if (controller.signal.aborted || current !== request || !latest.ok || latest.data.revision === revision) return
-      setDraft(open => open?.path === path && open.revision === revision && open.text === open.savedText
-        ? { path, ...latest.data, savedText: latest.data.text } : open)
+      if (controller.signal.aborted || current !== request) return
+      setReadError(!latest.ok && latest.code !== 404 ? "无法读取当前文件的最新版本：" + latest.msg : "")
+      setDraft(draft => {
+        if (!draft || draft.path !== path || draft.revision !== revision) return draft
+        if (!latest.ok) return latest.code === 404 && draft.conflict !== "missing" ? { ...draft, conflict: "missing" } : draft
+        if (latest.data.revision === revision) return draft.conflict ? { ...draft, conflict: undefined } : draft
+        if (draft.text === draft.savedText || draft.text === latest.data.text)
+          return { path, ...latest.data, savedText: latest.data.text }
+        if (draft.savedText === latest.data.text) return { ...draft, revision: latest.data.revision, conflict: undefined }
+        return draft.conflict === "changed" ? draft : { ...draft, conflict: "changed" }
+      })
     }
     function updateFiles() { void refresh(); void refreshEditor() }
     void refreshEditor()
     const unsubscribe = host.smith.events.subscribe(event => {
-      if (event.type === "tool_result" && event.detail === "write_file" && event.code === 0) void updateFiles()
+      if (event.type === "workspace_files_changed" && event.workspaceId === physicalId) void updateFiles()
     })
     window.addEventListener("focus", updateFiles)
     return () => { controller.abort(); unsubscribe(); window.removeEventListener("focus", updateFiles) }
-  }, [open, host, workspace, path, revision, refresh])
+  }, [open, host, workspace, physicalId, path, revision, refresh])
   function mayLeave() {
     return !isDirty(draft) || window.confirm("放弃尚未保存的文件修改？")
   }
@@ -297,13 +313,13 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
     finally { setBusy(false) }
   }
   function download() {
-    if (!draft?.revision) return
+    if (!draft) return
     try {
       const url = URL.createObjectURL(new Blob([draft.text], { type: "application/octet-stream" }))
       const link = document.createElement("a")
       try {
         link.href = url
-        link.download = draft.path.slice(draft.path.lastIndexOf("/") + 1)
+        link.download = draft.path.slice(draft.path.lastIndexOf("/") + 1) || "草稿.txt"
         document.body.appendChild(link)
         link.click()
       } finally {
@@ -357,38 +373,51 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
         {directory && <div className="sw-current-directory"><button type="button" disabled={busy}
           onClick={() => enter(directory.split("/").slice(0, -1).join("/"))}>上一级</button><span>{directory}/</span></div>}
         {loading ? <p>正在读取文件…</p> : entries.length ? entries.map(({ path, kind }) =>
-          <button type="button" disabled={busy} key={path} aria-pressed={kind === "file" ? draft?.path === path : undefined}
+          <button type="button" disabled={busy} key={kind + ":" + path} aria-pressed={kind === "file" ? draft?.path === path : undefined}
             onClick={() => kind === "directory" ? enter(path) : void openFile(path)}>
             <Icon name={kind === "directory" ? "folder" : "file"} size={16}/><span>{hierarchical ? path.split("/").at(-1) : path}</span><Icon name="chevron" size={14}/>
-          </button>) : !error && <p>{native ? "此目录为空。" : "工作区里还没有文件。"}</p>}
+          </button>) : !listingError && <p>{native ? "此目录为空。" : "工作区里还没有文件。"}</p>}
       </div>
       {draft && <form className="sw-file-editor" onSubmit={async event => {
         event.preventDefault()
-        if (busy || readonly) return
+        if (busy || readonly || draft.conflict) return
         setBusy(true); setError(""); setNotice("")
         const signal = scope.current!.signal
         const result = await workspace.files.writeText(draft.path, draft.text, draft.revision, signal)
         if (signal.aborted) return
         setBusy(false)
         if (!result.ok) {
-          setError(result.code === 409 ? "同名文件已存在或已更新。当前草稿已保留，可从列表重新打开最新版本。" : result.msg)
+          if (result.code === 409) setDraft({ ...draft, conflict: "changed" })
+          else setError(result.msg)
           await refresh(); return
         }
         setDraft({ ...draft, revision: result.data.revision, savedText: draft.text })
         setNotice("文件已保存。"); await refresh()
       }}>
-        <label className="sw-field">文件路径<input required disabled={busy || readonly || draft.revision !== null} value={draft.path}
-          onChange={event => setDraft({ ...draft, path: event.target.value })} placeholder="docs/notes.md" spellCheck={false}/></label>
+        <label className="sw-field">文件路径<input required ref={pathField} disabled={busy || readonly || draft.revision !== null} value={draft.path}
+          onChange={event => setDraft({ ...draft, path: event.target.value, conflict: undefined })} placeholder="docs/notes.md" spellCheck={false}/></label>
         <label className="sw-field">文件内容<textarea rows={10} disabled={busy} readOnly={readonly} value={draft.text} spellCheck={false}
           onChange={event => { setNotice(""); setDraft({ ...draft, text: event.target.value }) }}/></label>
         <div className="sw-actions sw-file-actions">
-          <button type="submit" className="sw-primary" disabled={busy || readonly}><Icon name="check" size={16}/>保存文件</button>
-          {draft.revision !== null && <button type="button" className="sw-secondary" disabled={busy}
-            title="下载编辑器中的当前内容，包含尚未保存的修改" onClick={download}><Icon name="download" size={16}/>下载到本机</button>}
+          <button type="submit" className="sw-primary" disabled={busy || readonly || Boolean(draft.conflict)}><Icon name="check" size={16}/>保存文件</button>
+          <button type="button" className="sw-secondary" disabled={busy}
+            title="下载编辑器中的当前内容，包含尚未保存的修改" onClick={download}><Icon name="download" size={16}/>下载到本机</button>
         </div>
+        {draft.conflict && <div className="sw-confirm">
+          <p role="status">{draft.conflict === "missing" ? "原文件已移除。编辑器保留了当前内容。" :
+            "文件已在别处更改或存在同名文件。编辑器保留了当前内容。"}</p>
+          {!readonly && <button type="button" className="sw-secondary" disabled={busy} onClick={() => {
+            setDraft({ ...blankDraft, path: draft.path, text: draft.text })
+            setNotice("选择保存路径后，点「保存文件」创建新文件。")
+            setError("")
+            requestAnimationFrame(() => { pathField.current?.focus(); pathField.current?.select() })
+          }}>另存为新文件</button>}
+          {draft.conflict === "changed" && <button type="button" className="sw-secondary" disabled={busy}
+            onClick={() => void openFile(draft.path)}>读取最新版本</button>}
+        </div>}
       </form>}
-      {error && <p className="sw-error" role="alert">{error}</p>}
-      {notice && <p className="sw-notice" role="status">{notice}</p>}
+      {(error || listingError || readError) && <p className="sw-error" role="alert">{error || listingError || readError}</p>}
+      {notice && !draft?.conflict && <p className="sw-notice" role="status">{notice}</p>}
     </div>
   </Drawer>
 }
