@@ -10,12 +10,13 @@ import { BrowserModelSettings, webAdapter, type ProviderConnectionInput, type We
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
+const contextSections = [{ kind: "workspace", content: "文件路径相对于本浏览器工作区。不同对话共用工作区文件，会话历史和笔记按对话隔离。" }] as const
 const selectedKey = "smith-web-selected-session"
 const databaseName = "smith-web"
 const encoder = new TextEncoder()
 // Conservative UTF-8 byte budget for compatible endpoints with different tokenizers.
 const budget: ModelBinding["budget"] = {
-  window: 32_768, reserve: 4_096, monotonic: true,
+  window: 32_768, reserve: 4_096, unit: "bytes", monotonic: true,
   count: request => encoder.encode(JSON.stringify(request)).length
 }
 
@@ -98,7 +99,10 @@ export async function openWebHost() {
       smith, chats, notes, plans, presets, files,
       createChat: (title?: string) => chats.create({ title, systemPrompt: prompt }),
       open: (sessionId: string, expectedModel?: ExpectedModel) =>
-        smith.open({ sessionId, systemPrompt: prompt, grants, requireExisting: true, expectedModel }),
+        smith.open({ sessionId, systemPrompt: prompt, contextSections, grants, requireExisting: true, expectedModel }),
+      previewContextUsage: (sessionId: string | null, draft: string, expectedModel: ExpectedModel, signal: AbortSignal) =>
+        smith.open({ sessionId: sessionId ?? crypto.randomUUID(), systemPrompt: prompt, contextSections, grants,
+          requireExisting: sessionId !== null, expectedModel }).previewContextUsage(draft, signal),
       listFiles: () => files.listPaths(new AbortController().signal),
       settings: models.read,
       subscribeSettings: models.subscribe,

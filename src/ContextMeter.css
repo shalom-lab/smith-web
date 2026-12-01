@@ -1,0 +1,25 @@
+.context-meter { flex: none; color: #45533b; }
+.composer-inner { position: relative; }
+.context-trigger { border: 0; border-radius: 5px; padding: 3px 5px; display: inline-flex; align-items: center; gap: 5px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
+.context-trigger:hover, .context-trigger[aria-expanded=true] { background: #e7ecdf; }
+.context-trigger small { font-size: inherit; color: #687361; }
+.context-ring { width: 12px; height: 12px; border-radius: 50%; mask-image: radial-gradient(circle, transparent 43%, #000 47%); }
+.context-panel { position: absolute; z-index: 8; right: 0; bottom: calc(100% + 8px); width: min(345px,100%); max-height: min(65dvh,490px); overflow: auto; overscroll-behavior: contain; padding: 14px 16px; border: 1px solid #cdd3c3; border-radius: 12px; background: var(--surface); box-shadow: 0 8px 28px #1d26182a; color: var(--ink); font-size: 12px; }
+.context-panel header, .usage-total, .context-panel dl div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.context-panel h2 { margin: 0; font-size: 16px; }
+.context-panel header button { width: 25px; height: 25px; }
+.context-source, .context-note { color: var(--muted); overflow-wrap: anywhere; }
+.context-source { margin: 3px 0 14px; }
+.usage-total, .context-panel dd { font-variant-numeric: tabular-nums; }
+.usage-total { flex-wrap: wrap; }
+.usage-total span, .context-panel dd { font-family: var(--mono); }
+.usage-bar { display: flex; width: 100%; height: 7px; margin: 7px 0 12px; background-color: #eef0e9; border-radius: 8px; overflow: hidden; }
+.reserved-segment { background: repeating-linear-gradient(120deg,#d2d8c8,#d2d8c8 2px,#e0e5d8 2px,#e0e5d8 4px); }
+.context-panel dl { margin: 0; }
+.context-panel dl div { padding-block: 3px; }
+.context-panel dt { display: flex; align-items: center; gap: 6px; }
+.context-panel dt i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.context-panel dd { margin: 0; text-align: right; }
+.context-panel dd small { display: inline-block; min-width: 5ch; margin-left: 6px; color: var(--muted); }
+.context-panel .usage-limits { border-top: 1px solid var(--line); margin-top: 7px; padding-top: 6px; }
+.context-note { margin: 8px 0 0; font-size: 11px; line-height: 1.55; }

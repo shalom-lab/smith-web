@@ -293,6 +293,22 @@ async function main() {
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
   await verifySidebar({ frame, doc, button, click, reload, expect, until })
+  await click("上下文占用")
+  const usedBytes = () => Number(elements(".usage-total span")[0]?.textContent.split("/")[0]?.replaceAll(",", "").trim())
+  await until(() => contains("待发送估算") && usedBytes() > 0, "Empty chat has no local budget preview")
+  expect(contains("32,768 字节") && contains("4,096 字节") && contains("工作区材料") && contains("工具定义"),
+    "Preview did not use the host byte budget and real sections")
+  const emptyBytes = usedBytes()
+  const draftField = elements('textarea[aria-label="消息"]')[0]
+  setValue(draftField, "秋".repeat(500))
+  await until(() => usedBytes() >= emptyBytes + 1500, "Draft bytes were not included")
+  expect(!button("管理当前对话"), "Preview created a real conversation")
+  setValue(draftField, "秋".repeat(12000))
+  await until(() => !elements(".usage-total").length && /窗口|预算/.test(elements(".context-note")[0]?.textContent ?? ""),
+    "Oversized draft kept a stale preview")
+  setValue(draftField, "")
+  await until(() => usedBytes() === emptyBytes, "Removing a draft did not restore the base preview")
+  await click("关闭用量明细")
   await send("提问")
   const question = 'textarea[aria-label="你想在这个工作区里做什么？"]'
   await until(() => elements(question)[0], "New browser could not use the advertised local demo")
@@ -300,6 +316,9 @@ async function main() {
   expect(elements("dialog button").find(el => name(el) === "清空历史")?.disabled, "Waiting conversation allowed clearing")
   await click("关闭对话管理")
   await reload()
+  await click("上下文占用")
+  await until(() => contains("最近请求") && elements(".usage-total").length, "Question did not restore its request snapshot")
+  await click("关闭用量明细")
   setValue(await until(() => elements(question)[0], "Saved question was lost"), "测试浏览器里的问答")
   await click("提交回答")
   await until(() => contains("已收到你的回答") && !button("停止生成"), "Local question could not resume")
@@ -307,6 +326,10 @@ async function main() {
   await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
+  await click("上下文占用")
+  await until(() => contains("最近请求") && elements(".context-source")[0]?.textContent.includes("shared-model") && usedBytes() > 0,
+    "In-flight usage did not come from the active request")
+  await click("关闭用量明细")
   expect(button("停止生成"), "Running model should show a stop control")
   await fetch("/continue", { method: "POST" })
   await until(() => contains("Streaming now and complete.") && !button("停止生成"), "Stream did not complete")
@@ -367,6 +390,12 @@ async function main() {
   await reload()
   await expectReply("pinned after new default", "alpha", "shared-model")
   await pin("Beta", "shared-model")
+  await click("上下文占用")
+  await until(() => elements(".context-source")[0]?.textContent.includes("待发送估算 · Beta · shared-model") && usedBytes() > 0,
+    "Changing provider with an empty draft kept the other model's budget")
+  expect(!elements(".usage-parts dt").some(item => item.textContent === "工具定义"),
+    "A text-only provider preview included tool definitions")
+  await click("关闭用量明细")
   await expectReply("switch to beta", "beta", "shared-model")
   await pin("Alpha", "alternate")
   await reload()

@@ -4,6 +4,7 @@ import { Icon, type IconName } from "./Icons"
 import { FilesPanel, SettingsPanel } from "./Panels"
 import { useChat } from "./useChat"
 import { ChatSettings } from "./ChatSettings"
+import { ContextMeter } from "./ContextMeter"
 import { useTabDrafts } from "./drafts"
 import { routeKey } from "./host"
 
@@ -370,7 +371,13 @@ export default function App() {
         </div>
       </form>
       <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : provider?.hasKey ? "自带密钥" : "检查提供方设置"}</span>
-        <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span></div>
+        <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span>
+        <ContextMeter key={id ?? "new"} host={host} sessionId={id} draft={draft} model={expectedModel} modelLabel={modelLabel}
+          textOnly={Boolean(modelName && provider?.textOnlyModels.includes(modelName))}
+          snapshot={live?.contextUsage === undefined ? status?.contextUsage : live.contextUsage}
+          available={Boolean(host && (live || !loading) && !view.unreadable && !session?.unreadable)}
+          busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
+          historyTail={last?.id}/></div>
     </div></div></main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {filesOpen && host && <FilesPanel host={host} docked={wideFiles || panel !== null} onClose={closeFiles}/>}

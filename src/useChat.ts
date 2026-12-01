@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { getSessionStatus, type AgentEvent, type AgentRuntime, type Outcome, type Result, type SessionMeta,
-  type ExpectedModel, type SessionStatus, type StoredMessage } from "smith-agent-harness"
+  type ContextUsageSnapshot, type ExpectedModel, type SessionStatus, type StoredMessage } from "smith-agent-harness"
 import { openWebHost, type WebHost } from "./host"
 
 interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null; unreadable?: boolean }
@@ -9,6 +9,7 @@ interface LiveTurn {
   startCount: number
   stream: string
   progress: string
+  contextUsage?: ContextUsageSnapshot | null
 }
 const empty: Checkpoint = { history: [], status: null }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -142,13 +143,14 @@ export function useChat() {
         void refreshDirectory(host).catch(err => setError(errorText(err)))
         return
       }
-      if (event.type !== "model_delta" && event.type !== "model_start" && event.type !== "tool_call" && event.type !== "tool_progress") return
+      if (event.type !== "context_ready" && event.type !== "model_delta" && event.type !== "model_start" && event.type !== "tool_call" && event.type !== "tool_progress") return
       const target = event.sessionId
       if (!agents.current.has(target)) return
       setRuns(previous => {
         const entry = previous[target]
         if (!entry) return previous
-        const change = event.type === "model_delta" ? { stream: entry.stream + event.detail, progress: "正在生成回复" }
+        const change = event.type === "context_ready" ? { contextUsage: event.contextUsage }
+          : event.type === "model_delta" ? { stream: entry.stream + event.detail, progress: "正在生成回复" }
           : event.type === "model_start" ? { stream: "", progress: "Smith 正在思考" }
           : { progress: event.type === "tool_call" ? "正在调用 " + event.detail : event.detail }
         return { ...previous, [target]: { ...entry, ...change } }
