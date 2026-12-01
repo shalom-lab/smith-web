@@ -167,7 +167,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end('<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0}iframe{width:100vw;height:100vh;display:block;border:0}</style>' +
           '<iframe src="/smith-web/"></iframe><script type="module" src="/browser-flow.js"></script>')
-      } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js"].includes(path)) {
+      } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js", "/workspace-flow.js"].includes(path)) {
         res.setHeader("Content-Type", "text/javascript; charset=utf-8")
         res.end(await readFile(new URL("." + path, import.meta.url)))
       } else if (path === "/api-origin") {

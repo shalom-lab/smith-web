@@ -1,6 +1,7 @@
 // Served only by browser.test.mjs. The iframe loads the production bundle under its Pages base path.
 import { verifyRecovery } from "./recovery-flow.js"
 import { verifySidebar, verifyFiles } from "./layout-flow.js"
+import { verifyDirectoryWorkspace } from "./workspace-flow.js"
 
 let frame = document.querySelector("iframe")
 const doc = () => frame.contentDocument
@@ -293,6 +294,7 @@ async function main() {
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
   await verifySidebar({ frame, doc, button, click, reload, expect, until })
+  await verifyDirectoryWorkspace({ frame, elements, button, click, send, reload, contains, expect, until })
   await click("可用工具")
   const fileGroup = await until(() => elements(".tool-catalog section").find(group =>
     group.querySelector("h3")?.textContent === "工作区文件"), "Granted file tools are missing their category")

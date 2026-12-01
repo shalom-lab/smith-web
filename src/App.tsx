@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
-import { FilesPanel, SettingsPanel } from "./Panels"
+import { FilesPanel, SettingsPanel, type FileDraft } from "./Panels"
 import { useChat } from "./useChat"
 import { ChatSettings } from "./ChatSettings"
 import { ContextMeter } from "./ContextMeter"
@@ -85,6 +85,7 @@ export default function App() {
   const [wideFiles, setWideFiles] = useState(() => matchMedia(filesBreakpoint).matches)
   const [filesOpen, setFilesOpen] = useState(() => wideFiles && layoutPreference(filesDockKey))
   const fileTrigger = useRef<HTMLElement | null>(null)
+  const fileDrafts = useRef(new Map<string, FileDraft>())
   const attachment = useRef<HTMLButtonElement>(null)
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
@@ -104,6 +105,7 @@ export default function App() {
   const drawer = useRef<HTMLElement>(null)
   const openDrawer = useRef<HTMLButtonElement>(null)
   const session = chat.sessions.find(row => row.id === id)
+  const workspace = host && (!id || (session && !session.unreadable)) ? host.workspaceFor(session?.workspaceId) : null
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
   const providerId = session?.providerId ?? settings?.defaultModel?.providerId
   const modelName = session?.modelName ?? settings?.defaultModel?.modelName
@@ -131,6 +133,14 @@ export default function App() {
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
+  }
+  function newChat() {
+    if (workspace?.kind !== "directory") { choose(null); return }
+    setSidebar(false)
+    setModelMenu(false)
+    atBottom.current = true
+    void chat.startWorkspaceChat(workspace.id).catch(error =>
+      chat.setError(error instanceof Error ? error.message : String(error)))
   }
   function showPanel(target: Panel) {
     setPanel(target)
@@ -281,7 +291,7 @@ export default function App() {
         <span className="brand-name">Smith<span>.</span></span>
         <button className="mobile-close icon-button" aria-label="收起导航" onClick={() => setSidebar(false)}><Icon name="x"/></button>
       </header>
-      <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={() => choose(null)}>
+      <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={newChat}>
         <Icon name="plus" size={19}/>新对话</button>
         <button className="nav-item files-nav" disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
           onClick={e => openFiles(e.currentTarget)}><Icon name="folder"/>工作区文件</button>
@@ -299,13 +309,13 @@ export default function App() {
       <div className="sidebar-foot">
         <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
-          <span><strong>本机工作区</strong><small>保存在此浏览器</small></span><span className="profile-dot" title="本机存储"/></div>
+          <span><strong>{workspace?.name ?? "工作区"}</strong><small>{workspace?.kind === "directory" ? "本地文件夹" : "浏览器存储"}</small></span></div>
       </div>
     </aside>
     <main className="main-pane" inert={drawerOpen}><header className="workspace-header">
       <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
         title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
-        <span className="workspace-label">工作台</span>
+        <span className="workspace-label" title={workspace?.name}>{workspace?.kind === "directory" ? workspace.name : "工作台"}</span>
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
       <div className="header-actions">
@@ -381,7 +391,9 @@ export default function App() {
           historyTail={last?.id}/></div>
     </div></div></main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
-    {filesOpen && host && <FilesPanel host={host} docked={wideFiles || panel !== null} onClose={closeFiles}/>}
+    {filesOpen && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
+      drafts={fileDrafts.current} docked={wideFiles || panel !== null} onClose={closeFiles} switching={chat.creating}
+      onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
         idle: !loading && !live && status?.status === "idle", hasMessages: view.history.length > 0
@@ -395,7 +407,7 @@ export default function App() {
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
-      <ToolCatalog tools={host.open(id ?? "tool-catalog-preview").listTools()}/></div>
+      {workspace && <ToolCatalog tools={host.listTools(workspace.id)}/>}</div>
     </dialog>}
   </div>
 }

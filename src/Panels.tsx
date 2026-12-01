@@ -195,12 +195,27 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
   </Drawer>
 }
 
-interface Draft { path: string; text: string; savedText: string; revision: string | null }
-const blankDraft: Draft = { path: "", text: "", savedText: "", revision: null }
+export interface FileDraft { path: string; text: string; savedText: string; revision: string | null }
+const blankDraft: FileDraft = { path: "", text: "", savedText: "", revision: null }
+type Workspace = ReturnType<WebHost["workspaceFor"]>
+interface FilesProps extends PanelProps {
+  docked: boolean
+  workspace: Workspace
+  drafts: Map<string, FileDraft>
+  switching: boolean
+  onOpenDirectory: () => Promise<void>
+  onBrowserWorkspace: () => void
+}
+const isDirty = (draft: FileDraft | null) => draft && (draft.text !== draft.savedText || (draft.revision === null && Boolean(draft.path)))
 
-export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boolean }) {
-  const [paths, setPaths] = useState<string[]>([])
-  const [draft, setDraft] = useState<Draft | null>(null)
+export function FilesPanel({ host, workspace, drafts, onClose, docked, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+  const [directory, setDirectory] = useState("")
+  const [entries, setEntries] = useState<{ path: string; kind: "file" | "directory" }[]>([])
+  const [draft, setDraft] = useState<FileDraft | null>(() => drafts.get(workspace.id) ?? null)
+  useEffect(() => {
+    if (draft && isDirty(draft)) drafts.set(workspace.id, draft)
+    else drafts.delete(workspace.id)
+  }, [drafts, workspace.id, draft])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
@@ -208,20 +223,24 @@ export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boo
   const version = useRef(0)
   const scope = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const native = workspace.kind === "directory"
   const refresh = useCallback(async () => {
     const request = ++version.current
-    const result = await host.listFiles()
-    if (request !== version.current) return
+    const signal = scope.current?.signal
+    if (!signal || signal.aborted) return
+    const result = native ? await workspace.listDirectory(directory, signal) : await workspace.listPaths(signal)
+    if (signal.aborted || request !== version.current) return
     setLoading(false)
-    if (result.ok) setPaths(result.data)
-    else setError(result.msg)
-  }, [host])
+    if (result.ok) setEntries(result.data.map(entry => typeof entry === "string" ? { path: entry, kind: "file" as const } : entry))
+    else { setEntries([]); setError(result.msg) }
+  }, [workspace, native, directory])
   useEffect(() => {
     const controller = new AbortController()
     scope.current = controller
+    setEntries([]); setLoading(true)
     void refresh()
     return () => { controller.abort(); ++version.current }
-  }, [host, refresh])
+  }, [refresh])
   const path = draft?.path
   const revision = draft?.revision
   useEffect(() => {
@@ -231,7 +250,7 @@ export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boo
       const current = ++request
       void refresh()
       if (!path || !revision) return
-      const latest = await host.files.readText(path, controller.signal)
+      const latest = await workspace.files.readText(path, controller.signal)
       if (controller.signal.aborted || current !== request || !latest.ok || latest.data.revision === revision) return
       setDraft(open => open?.path === path && open.revision === revision && open.text === open.savedText
         ? { path, ...latest.data, savedText: latest.data.text } : open)
@@ -241,18 +260,31 @@ export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boo
     })
     window.addEventListener("focus", updateFiles)
     return () => { controller.abort(); unsubscribe(); window.removeEventListener("focus", updateFiles) }
-  }, [host, path, revision, refresh])
+  }, [host, workspace, path, revision, refresh])
   function mayLeave() {
-    const dirty = draft && (draft.text !== draft.savedText || (draft.revision === null && Boolean(draft.path)))
-    return !dirty || window.confirm("放弃尚未保存的文件修改？")
+    return !isDirty(draft) || window.confirm("放弃尚未保存的文件修改？")
   }
-  async function open(path: string) {
+  function enter(next: string) {
+    if (busy || !mayLeave()) return
+    ++version.current
+    setDraft(null); setEntries([]); setLoading(true); setError(""); setNotice(""); setDirectory(next)
+  }
+  async function openFile(path: string) {
     if (busy || !mayLeave()) return
     setBusy(true); setError(""); setNotice("")
-    const result = await host.files.readText(path, scope.current!.signal)
+    const signal = scope.current!.signal
+    const result = await workspace.files.readText(path, signal)
+    if (signal.aborted) return
     setBusy(false)
     if (!result.ok) { setError(result.msg); return }
     setDraft({ path, ...result.data, savedText: result.data.text })
+  }
+  async function connect(action: () => Promise<void>) {
+    if (busy || switching) return
+    setBusy(true); setError(""); setNotice("")
+    try { await action() }
+    catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+    finally { setBusy(false) }
   }
   function download() {
     if (!draft?.revision) return
@@ -271,12 +303,28 @@ export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boo
       }
     } catch { setError("浏览器未能开始下载，请重试。") }
   }
-  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} onClose={() => { if (!busy && mayLeave()) onClose() }}>
+  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} onClose={() => {
+    if (!busy && mayLeave()) { drafts.delete(workspace.id); onClose() }
+  }}>
     <div className="sw-panel-body">
-      <p className="sw-panel-intro">此浏览器里的会话共用这些文本文件。Smith 修改文件时会先请求你的批准。</p>
+      <div className="sw-workspace">
+        <strong>{workspace.name}</strong>
+        <p>{native ? "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"}</p>
+        <div className="sw-actions">
+          {host.canPickWorkspace && <button type="button" className="sw-secondary" disabled={busy || switching}
+            title="为选中的目录新建对话" onClick={() => void connect(onOpenDirectory)}><Icon name="folder" size={15}/>打开本地文件夹</button>}
+          {native && <button type="button" className="sw-secondary" disabled={busy || switching} onClick={() => void connect(async () => {
+            const result = await workspace.requestAccess()
+            if (!result.ok) throw new Error(result.msg)
+            setNotice("已连接文件夹。"); await refresh()
+          })}>重新连接文件夹</button>}
+          {native && <button type="button" className="text-action" disabled={busy || switching}
+            onClick={onBrowserWorkspace}>返回浏览器工作区</button>}
+        </div>
+      </div>
       <div className="sw-actions">
         <button type="button" className="sw-secondary" disabled={busy} onClick={() => {
-          if (mayLeave()) { setDraft({ ...blankDraft }); setNotice(""); setError("") }
+          if (mayLeave()) { setDraft({ ...blankDraft, path: directory ? directory + "/" : "" }); setNotice(""); setError("") }
         }}><Icon name="plus" size={16}/>新建文件</button>
         <button type="button" className="sw-secondary" disabled={busy} onClick={() => input.current?.click()}><Icon name="clip" size={16}/>导入文本</button>
         <input hidden aria-label="选择文本文件" ref={input} type="file" onChange={async event => {
@@ -288,22 +336,27 @@ export function FilesPanel({ host, onClose, docked }: PanelProps & { docked: boo
           try {
             const body = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer())
             if (body.includes("\0")) throw new Error()
-            setDraft({ ...blankDraft, path: file.name, text: body })
+            setDraft({ ...blankDraft, path: directory ? directory + "/" + file.name : file.name, text: body })
           } catch { setError("无法读取文件，请选择 UTF-8 文本。") }
           finally { setBusy(false) }
         }}/>
       </div>
       <div className="sw-file-list" aria-label="文件列表">
-        {loading ? <p>正在读取文件…</p> : paths.length ? paths.map(path =>
-          <button type="button" disabled={busy} key={path} aria-pressed={draft?.path === path} onClick={() => void open(path)}>
-            <Icon name="file" size={16}/><span>{path}</span><Icon name="chevron" size={14}/>
-          </button>) : <p>工作区里还没有文件。</p>}
+        {directory && <div className="sw-current-directory"><button type="button" disabled={busy}
+          onClick={() => enter(directory.split("/").slice(0, -1).join("/"))}>上一级</button><span>{directory}/</span></div>}
+        {loading ? <p>正在读取文件…</p> : entries.length ? entries.map(({ path, kind }) =>
+          <button type="button" disabled={busy} key={path} aria-pressed={kind === "file" ? draft?.path === path : undefined}
+            onClick={() => kind === "directory" ? enter(path) : void openFile(path)}>
+            <Icon name={kind === "directory" ? "folder" : "file"} size={16}/><span>{native ? path.split("/").at(-1) : path}</span><Icon name="chevron" size={14}/>
+          </button>) : !error && <p>{native ? "此目录为空。" : "工作区里还没有文件。"}</p>}
       </div>
       {draft && <form className="sw-file-editor" onSubmit={async event => {
         event.preventDefault()
         if (busy) return
         setBusy(true); setError(""); setNotice("")
-        const result = await host.files.writeText(draft.path, draft.text, draft.revision, scope.current!.signal)
+        const signal = scope.current!.signal
+        const result = await workspace.files.writeText(draft.path, draft.text, draft.revision, signal)
+        if (signal.aborted) return
         setBusy(false)
         if (!result.ok) {
           setError(result.code === 409 ? "同名文件已存在或已更新。当前草稿已保留，可从列表重新打开最新版本。" : result.msg)

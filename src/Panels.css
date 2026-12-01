@@ -49,6 +49,12 @@
 .sw-file-list button svg:last-child { transform: rotate(-90deg) }
 .sw-file-editor { display: grid; gap: 15px }
 .sw-file-actions { flex-wrap: wrap }
+.sw-workspace { display: grid; gap: 6px; padding-bottom: 16px; border-bottom: 1px solid #d7dccf }
+.sw-workspace strong, .sw-current-directory span { overflow-wrap: anywhere }
+.sw-workspace p { margin: 0; font-size: 12px; color: #56614f }
+.sw-workspace .sw-actions { flex-wrap: wrap; margin-top: 6px }
+.sw-current-directory { display: flex; align-items: center; gap: 8px; padding: 5px 0; color: #56614f; font-size: 12px }
+.sw-file-list .sw-current-directory button { width: auto; flex-shrink: 0; border: 0; text-decoration: underline }
 .sw-providers { display: grid; gap: 8px }
 .sw-providers:empty { display: none }
 .sw-provider-card { display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 12px; border: 1px solid #cad2bd; border-radius: 9px; padding: 13px 15px; background: #fffefa; color: #334526 }

@@ -36,7 +36,7 @@ export function useChat() {
 
   async function refreshDirectory(h: WebHost) {
     const version = ++directoryRevision.current
-    const rows = unwrap(await h.chats.list())
+    const rows = unwrap(await h.listChats())
     if (version !== directoryRevision.current) return
     setSessions(rows)
     unreadable.current = new Set(rows.filter(row => row.unreadable).map(row => row.id))
@@ -177,6 +177,21 @@ export function useChat() {
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
+  async function startWorkspaceChat(existingId?: string) {
+    if (!host || creatingRef.current) return
+    const original = selected.current
+    creatingRef.current = true
+    setCreating(true)
+    try {
+      const workspace = existingId ? host.workspaceFor(existingId) : unwrap(await host.pickWorkspace())
+      if (!workspace || selected.current !== original) return
+      const created = unwrap(await host.createChat(existingId ? undefined : workspace.name, workspace.id))
+      ++directoryRevision.current
+      setSessions(rows => [created, ...rows.filter(row => row.id !== created.id)])
+      if (selected.current === original) select(host, created.id)
+    } finally { creatingRef.current = false; setCreating(false) }
+  }
+
   async function perform(action: (agent: AgentRuntime) => Promise<Result<Outcome>>, text = "", expectedModel?: ExpectedModel,
     onTarget?: (target: string) => void) {
     if (!host || creatingRef.current || id !== selected.current) return { accepted: false, target: id }
@@ -252,7 +267,7 @@ export function useChat() {
     } catch (err) { if (selected.current === id) setError(errorText(err)); return null }
   }
   return { host, id, sessions, view, loading, error, setError, live: id ? runs[id] : undefined, creating,
-    select: (target: string | null) => { if (host) select(host, target) },
+    select: (target: string | null) => { if (host && !creatingRef.current) select(host, target) }, startWorkspaceChat,
     isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation,
     refreshSession: async (target: string) => { if (host) await synchronize(host, new Set([target])) },
     refresh: () => host && refreshDirectory(host).catch(err => setError(errorText(err))) }
