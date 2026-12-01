@@ -293,6 +293,12 @@ async function main() {
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
   await verifySidebar({ frame, doc, button, click, reload, expect, until })
+  await click("可用工具")
+  const fileGroup = await until(() => elements(".tool-catalog section").find(group =>
+    group.querySelector("h3")?.textContent === "工作区文件"), "Granted file tools are missing their category")
+  expect(fileGroup.textContent.includes("read_file") && fileGroup.textContent.includes("write_file") &&
+    !fileGroup.textContent.includes("search_history"), "File tools are in the wrong category")
+  await click("关闭工具列表")
   await click("上下文占用")
   const usedBytes = () => Number(elements(".usage-total span")[0]?.textContent.split("/")[0]?.replaceAll(",", "").trim())
   await until(() => contains("待发送估算") && usedBytes() > 0, "Empty chat has no local budget preview")

@@ -5,6 +5,7 @@ import { FilesPanel, SettingsPanel } from "./Panels"
 import { useChat } from "./useChat"
 import { ChatSettings } from "./ChatSettings"
 import { ContextMeter } from "./ContextMeter"
+import { ToolCatalog } from "./ToolCatalog"
 import { useTabDrafts } from "./drafts"
 import { routeKey } from "./host"
 
@@ -394,9 +395,7 @@ export default function App() {
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
-      <div className="tool-catalog">{host.open(id ?? "tool-catalog-preview").listTools().map(tool => <article key={tool.name}><div>
-        <Icon name="terminal" size={15}/><strong>{tool.name}</strong><small>{tool.source.kind === "mcp" ? "MCP" : tool.source.kind === "local" ? "本地" : "内置"}</small>
-      </div><p>{tool.description}</p></article>)}</div></div>
+      <ToolCatalog tools={host.open(id ?? "tool-catalog-preview").listTools()}/></div>
     </dialog>}
   </div>
 }

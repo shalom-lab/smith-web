@@ -202,6 +202,7 @@ button, h1, h2, h3, p { margin: 0; }
 .chat-settings .danger { padding: 7px 13px; border: 0; border-radius: 6px; background: #8e402c; color: white; font-size: 13px; }
 .chat-settings .error-bar { margin-top: 10px; }
 .tool-catalog { max-height: min(62vh,580px); overflow: auto; }
+.tool-catalog h3 { margin: 18px 0 6px; color: var(--muted); font-size: 13px; }
 .tool-catalog article { padding: 11px 0; border-top: 1px solid var(--line); }
 .tool-catalog article > div { display: flex; align-items: center; gap: 6px; }
 .tool-catalog strong { font: 600 13px/1.4 var(--mono); }
