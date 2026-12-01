@@ -2,6 +2,7 @@
 import { verifyRecovery } from "./recovery-flow.js"
 import { verifySidebar, verifyFiles } from "./layout-flow.js"
 import { verifyDirectoryWorkspace } from "./workspace-flow.js"
+import { verifyProjects } from "./project-flow.js"
 
 let frame = document.querySelector("iframe")
 const doc = () => frame.contentDocument
@@ -332,6 +333,7 @@ async function main() {
   await until(() => contains("已收到你的回答") && !button("停止生成"), "Local question could not resume")
   await click("新对话")
   await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
+  await verifyProjects({ frame, elements, button, click, setValue, send, reload, contains, expect, until })
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
   await click("上下文占用")

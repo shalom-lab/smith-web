@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { getSessionStatus, type AgentEvent, type AgentRuntime, type Outcome, type Result, type SessionMeta,
-  type ContextUsageSnapshot, type ExpectedModel, type SessionStatus, type StoredMessage } from "smith-agent-harness"
+  type ContextUsageSnapshot, type ExpectedModel, type Project, type SessionStatus, type StoredMessage } from "smith-agent-harness"
 import { openWebHost, type WebHost } from "./host"
 
 interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null; unreadable?: boolean }
@@ -13,6 +13,17 @@ interface LiveTurn {
 }
 const empty: Checkpoint = { history: [], status: null }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
+const scratchKey = "smith-web-new-chat-workspace"
+const projectKey = "smith-web-draft-project"
+function tabValue(key: string) {
+  try { return sessionStorage.getItem(key) ?? undefined } catch { return undefined }
+}
+function rememberTab(key: string, value?: string) {
+  try {
+    if (value) sessionStorage.setItem(key, value)
+    else sessionStorage.removeItem(key)
+  } catch { /* Selection and drafts still work within this page. */ }
+}
 export function unwrap<T>(result: Result<T>) {
   if (!result.ok) throw new Error(result.msg)
   return result.data
@@ -21,6 +32,10 @@ export function unwrap<T>(result: Result<T>) {
 export function useChat() {
   const [host, setHost] = useState<WebHost | null>(null)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [draftProject, setDraftProject] = useState<string | undefined>(() => tabValue(projectKey))
+  const [scratchId, setScratchId] = useState<string>()
+  const projectRefresh = useRef<Promise<unknown> | undefined>(undefined)
   const [id, setId] = useState<string | null>(null)
   const selected = useRef<string | null>(null)
   const [view, setView] = useState<Checkpoint>(empty)
@@ -36,9 +51,12 @@ export function useChat() {
 
   async function refreshDirectory(h: WebHost) {
     const version = ++directoryRevision.current
-    const rows = unwrap(await h.listChats())
+    const [chatResult, projectResult] = await Promise.all([h.listChats(), h.listProjects()])
+    const rows = unwrap(chatResult)
+    const catalog = unwrap(projectResult)
     if (version !== directoryRevision.current) return
     setSessions(rows)
+    setProjects(catalog)
     unreadable.current = new Set(rows.filter(row => row.unreadable).map(row => row.id))
     return rows
   }
@@ -62,10 +80,12 @@ export function useChat() {
     }
   }
 
-  function select(h: WebHost, sessionId: string | null) {
+  function select(h: WebHost, sessionId: string | null, projectId?: string) {
     selected.current = sessionId
     ++viewRevision.current
     setId(sessionId)
+    setDraftProject(projectId)
+    rememberTab(projectKey, projectId)
     setView(empty)
     setError("")
     setLoading(Boolean(sessionId))
@@ -94,9 +114,14 @@ export function useChat() {
       opened = h
       const rows = await refreshDirectory(h)
       if (!alive || !rows) return
+      const scratch = await h.restoreScratchId(tabValue(scratchKey))
+      if (!alive) return
       setHost(h)
+      rememberTab(scratchKey, scratch)
+      setScratchId(scratch)
       const latest = h.selectedSession()
-      select(h, rows.some(row => row.id === latest) ? latest : null)
+      const restored = rows.some(row => row.id === latest) ? latest : null
+      select(h, restored, restored ? undefined : tabValue(projectKey))
     }
     void initialize().catch(err => {
       if (alive) {
@@ -136,6 +161,13 @@ export function useChat() {
     channel?.addEventListener("message", onChange)
     window.addEventListener("focus", onFocus)
     const unsubscribe = host.smith.events.subscribe((event: AgentEvent) => {
+      if (event.type === "projects_changed") {
+        channel?.postMessage("project-directory")
+        const updated = refreshDirectory(host)
+        projectRefresh.current = updated
+        void updated.catch(report)
+        return
+      }
       if (!("sessionId" in event)) return
       if (["session_created", "session_renamed", "session_deleted", "session_cleared", "session_saved",
         "session_model_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
@@ -160,6 +192,7 @@ export function useChat() {
       unsubscribe()
       clearTimeout(timer)
       window.removeEventListener("focus", onFocus)
+      projectRefresh.current = undefined
       channel?.close()
     }
   }, [host])
@@ -170,8 +203,15 @@ export function useChat() {
     creatingRef.current = true
     setCreating(true)
     try {
-      const chat = unwrap(await h.createChat(title))
-      setSessions(rows => [chat, ...rows])
+      const result = await h.createChat(title, draftProject ? undefined : scratchId, draftProject)
+      if (!draftProject && (result.ok || result.code === 409)) {
+        const next = await h.restoreScratchId()
+        setScratchId(next)
+        rememberTab(scratchKey, next)
+      }
+      const chat = unwrap(result)
+      ++directoryRevision.current
+      setSessions(rows => [chat, ...rows.filter(row => row.id !== chat.id)])
       select(h, chat.id)
       return chat.id
     } finally { creatingRef.current = false; setCreating(false) }
@@ -266,8 +306,13 @@ export function useChat() {
       return selected.current === id ? result.status : null
     } catch (err) { if (selected.current === id) setError(errorText(err)); return null }
   }
-  return { host, id, sessions, view, loading, error, setError, live: id ? runs[id] : undefined, creating,
-    select: (target: string | null) => { if (host && !creatingRef.current) select(host, target) }, startWorkspaceChat,
+  async function projectChanged() {
+    if (!host) return
+    await (projectRefresh.current ?? refreshDirectory(host))
+  }
+  return { host, id, sessions, projects, draftProject, scratchId, projectChanged, view, loading, error, setError,
+    live: id ? runs[id] : undefined, creating,
+    select: (target: string | null, projectId?: string) => { if (host && !creatingRef.current) select(host, target, projectId) }, startWorkspaceChat,
     isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation,
     refreshSession: async (target: string) => { if (host) await synchronize(host, new Set([target])) },
     refresh: () => host && refreshDirectory(host).catch(err => setError(errorText(err))) }

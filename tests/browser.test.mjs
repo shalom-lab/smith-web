@@ -127,16 +127,23 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.write("data: " + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + "\n\n")
       }
       let reason = "stop"
+      const projectRootId = typeof prompt === "string" && /^project guarded write ([\w-]+)$/.exec(prompt)?.[1]
       if (completedCall && completedCall.function.name !== "expand_tool") {
         const result = JSON.parse(last.content)
-        assert.equal(result.ok, true, last.content)
-        emit({ content: prompt === "read fixture" ? "Read back: " + result.data.text : "File saved." })
-      } else if (prompt === "write fixture" || prompt === "read fixture") {
-        const write = prompt === "write fixture"
+        if (projectRootId) {
+          assert.equal(result.code, 403, last.content)
+          emit({ content: "Project policy denied the stale approval." })
+        } else {
+          assert.equal(result.ok, true, last.content)
+          emit({ content: prompt === "read fixture" ? "Read back: " + result.data.text : "File saved." })
+        }
+      } else if (prompt === "write fixture" || prompt === "read fixture" || projectRootId) {
+        const write = prompt === "write fixture" || !!projectRootId
         const name = write ? "write_file" : "read_file"
         const available = body.tools.some(tool => tool.function.name === name)
         assert.ok(available || completedCall?.function.name !== "expand_tool", "requested tool was not expanded")
-        const args = !available ? { name } : write
+        const args = !available ? { name } : projectRootId
+          ? { rootId: projectRootId, path: "pending.txt", text: "old approval", expectedRevision: null } : write
           ? { path: "hello.txt", text: "Hello from Smith", expectedRevision: null } : { path: "hello.txt" }
         emit({ tool_calls: [{ index: 0, id: crypto.randomUUID(), type: "function",
           function: { name: available ? name : "expand_tool", arguments: JSON.stringify(args) } }] })
@@ -167,7 +174,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end('<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0}iframe{width:100vw;height:100vh;display:block;border:0}</style>' +
           '<iframe src="/smith-web/"></iframe><script type="module" src="/browser-flow.js"></script>')
-      } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js", "/workspace-flow.js"].includes(path)) {
+      } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js", "/workspace-flow.js", "/project-flow.js"].includes(path)) {
         res.setHeader("Content-Type", "text/javascript; charset=utf-8")
         res.end(await readFile(new URL("." + path, import.meta.url)))
       } else if (path === "/api-origin") {

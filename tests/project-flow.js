@@ -1,0 +1,160 @@
+// Model traffic goes to the local fixture server. The UI, file handles and persisted approvals are real.
+export async function verifyProjects({ frame, elements, button, click, setValue, send, reload, contains, expect, until }) {
+  const sessionId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
+  const rootSelect = () => elements('select[aria-label="项目目录"]')[0]
+  const editor = () => elements(".sw-file-editor textarea")[0]
+  function select(control, value) {
+    control.value = value
+    control.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }))
+  }
+  async function closeSettings() {
+    const close = await until(() => elements('dialog[open] button[aria-label="关闭面板"]')[0], "Missing project close button")
+    close.click()
+    await until(() => !elements("dialog[open]").length, "Project settings did not close")
+  }
+  async function createFile(path, text) {
+    await click("新建文件")
+    setValue(elements(".sw-file-editor input")[0], path)
+    setValue(editor(), text)
+    await click("保存文件")
+    await until(() => button(path) && elements(".sw-file-editor input")[0]?.disabled, "File was not saved: " + path)
+  }
+  async function textReply(prompt) {
+    await send(prompt)
+    await until(() => contains(" / " + prompt) && !button("停止生成"), "Missing fixture response: " + prompt)
+  }
+
+  // These old records predate optional project and workspace IDs. Reopen them after a full reload.
+  await textReply("legacy browser chat")
+  await seedLegacyWorkspace(sessionId())
+  await reload()
+  await click("工作区文件")
+  await until(() => contains("原浏览器工作区") && button("legacy.md"), "Legacy chat lost its original virtual filesystem")
+  await click("legacy.md")
+  await until(() => editor()?.value === "shared legacy content", "Legacy chat read a fresh scratch directory")
+  await click("新建独立对话")
+  await until(() => !button("管理当前对话") && contains("工作区里还没有文件"), "Fresh independent chat inherited legacy files")
+  await createFile("private.md", "first chat only")
+  const peer = frame.contentWindow.open("/smith-web/", "_blank")
+  expect(peer, "Unable to duplicate the draft tab")
+  try {
+    await until(() => peer.document.querySelector("#workspace-files .sw-file-list")?.textContent.includes("工作区里还没有文件"),
+      "A second live tab inherited unclaimed scratch files")
+  } finally { peer.close() }
+  await reload()
+  await until(() => !button("管理当前对话") && button("private.md"), "Reload failed to restore the original draft workspace")
+  await textReply("private chat one")
+  const privateId = sessionId()
+  await click("新建独立对话")
+  await until(() => contains("工作区里还没有文件") && !button("private.md"), "Independent chats shared a scratch directory")
+  await textReply("private chat two")
+  expect(sessionId() !== privateId, "Independent chat reused its predecessor's session")
+  await click("private chat one")
+  await click("private.md")
+  await until(() => editor()?.value === "first chat only", "First chat lost its own draft workspace")
+  await click("关闭面板")
+
+  await click("新建项目")
+  setValue(await until(() => elements(".project-form input")[0], "Missing project name"), "手册")
+  await click("创建项目")
+  await until(() => button("管理项目：手册") && !elements("dialog[open]").length, "Project was not created")
+  await send("write fixture")
+  await click("批准执行")
+  await until(() => contains("File saved.") && !button("停止生成"), "Project chat failed to write its primary root")
+  const writer = sessionId()
+  await click("新对话")
+  await send("read fixture")
+  await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "A second project chat did not share the file")
+  expect(sessionId() !== writer && !contains("File saved."), "Two project chats shared a transcript")
+
+  // The runner retains the directory handle while the app reloads and restores its pending operation.
+  const storage = await navigator.storage.getDirectory()
+  const folder = await storage.getDirectoryHandle("reference", { create: true })
+  const file = await folder.getFileHandle("hello.txt", { create: true })
+  const stream = await file.createWritable()
+  await stream.write("reference copy")
+  await stream.close()
+  frame.contentWindow.showDirectoryPicker = async ({ mode }) => {
+    expect(mode === "readwrite", "Picker mode did not match the requested root policy")
+    return folder
+  }
+  await click("管理项目：手册")
+  select(await until(() => elements(".project-attach select")[0], "Missing attached root mode"), "read-write")
+  await click("添加本地目录")
+  await until(() => elements(".project-root").length === 2 && button("归档项目"), "Native root was not attached")
+  await closeSettings()
+  await click("工作区文件")
+  const selector = await until(() => rootSelect()?.options.length === 2 && rootSelect(), "File panel did not enumerate both roots")
+  const other = [...selector.options].find(item => item.text.includes("reference")).value
+  select(selector, other)
+  await until(() => rootSelect()?.value === other && button("hello.txt"), "File panel did not switch roots")
+  await click("hello.txt")
+  await until(() => editor()?.value === "reference copy", "Same-name file resolved in the wrong root")
+  await send("project guarded write " + other)
+  await until(() => button("批准执行") && contains("pending.txt"), "Missing attached-root write approval")
+  await click("管理项目：手册")
+  select(await until(() => elements(".project-root select")[0], "Missing attached root settings"), "read-only")
+  await click("保存目录设置")
+  await until(() => !button("保存目录设置") && button("归档项目"), "Root policy change was not committed")
+  await closeSettings()
+  await reload()
+  await until(() => button("批准执行") && rootSelect()?.options.length === 2, "Refresh lost the pending project approval or roots")
+  select(rootSelect(), other)
+  await until(() => rootSelect()?.value === other && !button("新建文件") && !button("导入文本") && button("hello.txt"),
+    "Read-only root exposed mutating editor actions")
+  await click("批准执行")
+  await until(() => contains("Project policy denied the stale approval.") && !button("停止生成"),
+    "A restored approval ignored the latest root permission")
+  const pendingExists = await folder.getFileHandle("pending.txt").then(() => true, err => {
+    if (err.name === "NotFoundError") return false
+    throw err
+  })
+  expect(!pendingExists, "A revoked write reached the local filesystem")
+  await click("管理项目：手册")
+  await click("归档项目")
+  await click("确认归档")
+  await until(() => contains("项目已归档") && !elements("dialog[open]").length, "Archived project history disappeared")
+  expect(contains("Project policy denied the stale approval."), "Archiving discarded the active transcript")
+  expect(elements('textarea[aria-label="消息"]')[0]?.disabled, "An archived project still accepted new messages")
+  frame.contentWindow.showDirectoryPicker = async () => folder
+  await click("新建项目")
+  setValue(await until(() => elements(".project-form input")[0], "Missing native project name"), "本地主目录")
+  select(elements(".project-form select")[0], "directory")
+  await click("选择文件夹并创建")
+  await until(() => button("管理项目：本地主目录") && !elements("dialog[open]").length, "Native primary project was not created")
+  await click("工作区文件")
+  await until(() => rootSelect()?.selectedOptions[0]?.text.includes("reference · 主目录") && button("hello.txt"),
+    "A project with a native primary used a different filesystem")
+  await click("hello.txt")
+  await until(() => editor()?.value === "reference copy", "Archiving removed the original native file")
+  await click("新建独立对话")
+  if (elements("#workspace-files").length) await click("关闭面板")
+}
+
+async function seedLegacyWorkspace(id) {
+  const db = await new Promise((resolve, reject) => {
+    const open = indexedDB.open("smith-web")
+    open.onsuccess = () => resolve(open.result)
+    open.onerror = () => reject(open.error)
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite")
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error ?? new Error("Legacy fixture migration failed"))
+      const store = tx.objectStore("kv")
+      const key = "smith:session-directory"
+      const read = store.get(key)
+      read.onsuccess = () => {
+        const rows = read.result
+        const row = rows.find(item => item.id === id)
+        if (!row) { tx.abort(); return }
+        delete row.workspaceId
+        delete row.privateWorkspace
+        store.put(rows, key)
+        store.put({ revision: "legacy-version", text: "shared legacy content" },
+          JSON.stringify(["smith:workspace-file:v1", "browser-workspace", "legacy.md"]))
+      }
+    })
+  } finally { db.close() }
+}

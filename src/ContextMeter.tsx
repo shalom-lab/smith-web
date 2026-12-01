@@ -19,6 +19,8 @@ const percentage = (value: number) => value > 0 && value < 0.05 ? "<0.1%" : perc
 interface Props {
   host: WebHost | null
   sessionId: string | null
+  workspaceId?: string
+  projectId?: string
   draft: string
   model: ExpectedModel
   modelLabel: string
@@ -29,7 +31,7 @@ interface Props {
   historyTail?: string
 }
 
-export function ContextMeter({ host, sessionId, draft, model, modelLabel, textOnly, snapshot, available, busy, historyTail }: Props) {
+export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, model, modelLabel, textOnly, snapshot, available, busy, historyTail }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
@@ -40,15 +42,15 @@ export function ContextMeter({ host, sessionId, draft, model, modelLabel, textOn
     || (snapshot.modelName !== undefined && snapshot.modelName !== modelName))
   const wantsPreview = available && !busy && (!snapshot || !!input || modelChanged)
   const request = useMemo(() => wantsPreview && host
-    ? { host, sessionId, input, model: { providerId, modelName, routeKey } } : null,
-    [wantsPreview, host, sessionId, input, providerId, modelName, routeKey, textOnly, historyTail])
+    ? { host, sessionId, location: { workspaceId, projectId }, input, model: { providerId, modelName, routeKey } } : null,
+    [wantsPreview, host, sessionId, workspaceId, projectId, input, providerId, modelName, routeKey, textOnly, historyTail])
   const [preview, setPreview] = useState<{ request: NonNullable<typeof request>; usage?: ContextUsage; error?: string }>()
   useEffect(() => {
     if (!request) return
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request.host.previewContextUsage(request.sessionId, request.input, request.model, controller.signal)
+        const result = await request.host.previewContextUsage(request.sessionId, request.input, request.model, controller.signal, request.location)
         if (!controller.signal.aborted) setPreview(result.ok ? { request, usage: result.data } : { request, error: result.msg })
       } catch (error) {
         if (!controller.signal.aborted) setPreview({ request, error: error instanceof Error ? error.message : String(error) })

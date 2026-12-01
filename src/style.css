@@ -47,6 +47,13 @@ button, h1, h2, h3, p { margin: 0; }
 .history-nav { flex: 1; overflow-y: auto; min-height: 0; padding: 21px 16px; scrollbar-width: thin; scrollbar-color: #515748 transparent; }
 .history-nav h2 { color: #adb4a2; font-size: 11px; font-weight: 600; padding: 14px 10px 10px; border-top: 1px solid #3a3e33; letter-spacing: .07em; }
 .history-nav ul { padding: 0; list-style: none; margin: 0; }
+.project-nav-heading, .project-row { display: flex; align-items: center; justify-content: space-between; }
+.project-nav-heading button { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: #c8d4bb; }
+.project-nav-heading button:hover { color: var(--lime); background: #34382e; }
+.project-group ul { margin-left: 16px; padding-left: 4px; border-left: 1px solid #414635; }
+.project-row .nav-item { flex: 1; }
+.archived-projects { margin-top: 18px; }
+.archived-projects summary { cursor: pointer; color: #acb6a2; font-size: 12px; padding: 6px 10px; }
 .history-nav li + li { margin-top: 2px; }
 .history-nav li { display: flex; align-items: center; gap: 2px; }
 .history-nav li .nav-item { flex: 1; min-width: 0; }

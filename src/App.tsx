@@ -8,6 +8,8 @@ import { ContextMeter } from "./ContextMeter"
 import { ToolCatalog } from "./ToolCatalog"
 import { useTabDrafts } from "./drafts"
 import { routeKey } from "./host"
+import { ProjectPanel } from "./ProjectPanel"
+import type { Project, SessionMeta } from "smith-agent-harness"
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
 const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
@@ -38,7 +40,7 @@ function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boole
   </div>
 }
 
-type Panel = "settings" | "tools" | "chat" | null
+type Panel = "settings" | "tools" | "chat" | "project" | null
 const noSettings = () => null
 const noSubscription = () => () => {}
 const navigationBreakpoint = "(max-width: 760px)"
@@ -59,7 +61,7 @@ export default function App() {
   const chat = useChat()
   const { host, id, view, live, loading } = chat
   const [drafts, setDrafts] = useTabDrafts()
-  const draftKey = id ?? "new"
+  const draftKey = id ?? (chat.draftProject ? "project:" + chat.draftProject : "new")
   const entry = drafts[draftKey]
   const draft = entry?.afterMessage !== undefined && live ? "" : entry?.text ?? ""
   const setDraft = (text: string) => setDrafts(all => {
@@ -91,6 +93,9 @@ export default function App() {
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
   const [panel, setPanel] = useState<Panel>(null)
+  const [managedProjectId, setManagedProjectId] = useState<string>()
+  const [rootChoice, setRootChoice] = useState<{ projectId: string; rootId: string }>()
+  const managedProject = chat.projects.find(row => row.id === managedProjectId)
   const [managedId, setManagedId] = useState<string | null>(null)
   const managedSession = chat.sessions.find(row => row.id === managedId)
   const managementTrigger = useRef<HTMLElement | null>(null)
@@ -105,7 +110,14 @@ export default function App() {
   const drawer = useRef<HTMLElement>(null)
   const openDrawer = useRef<HTMLButtonElement>(null)
   const session = chat.sessions.find(row => row.id === id)
-  const workspace = host && (!id || (session && !session.unreadable)) ? host.workspaceFor(session?.workspaceId) : null
+  const projectId = id ? session?.projectId : chat.draftProject
+  const project = projectId ? chat.projects.find(row => row.id === projectId) : undefined
+  const projectClosed = !!projectId && (!project || project.archived)
+  const root = project && (project.roots.find(row => row.id === (rootChoice?.projectId === project.id ? rootChoice.rootId : undefined))
+    ?? project.roots.find(row => row.id === project.primaryRootId))
+  const workspaceId = projectId ? undefined : id ? session?.workspaceId : chat.scratchId
+  const workspace = host && (!id || (session && !session.unreadable)) && !projectClosed
+    ? project && root ? host.projectWorkspace(project, root.id) : host.workspaceFor(workspaceId) : null
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
   const providerId = session?.providerId ?? settings?.defaultModel?.providerId
   const modelName = session?.modelName ?? settings?.defaultModel?.modelName
@@ -116,9 +128,9 @@ export default function App() {
     ...(provider && { routeKey: routeKey(provider) }) }
   const status = view.status
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
-  const locked = loading || Boolean(live) || waiting || chat.creating || switchingModel || view.unreadable || !!session?.unreadable || !host
+  const locked = loading || projectClosed || Boolean(live) || waiting || chat.creating || switchingModel || view.unreadable || !!session?.unreadable || !host
   const last = view.history.at(-1)
-  const welcome = !view.unreadable && !loading && !view.history.length && !live && !waiting
+  const welcome = !projectClosed && !view.unreadable && !loading && !view.history.length && !live && !waiting
 
   function toggleNavigation() {
     if (narrowNavigation) {
@@ -128,13 +140,14 @@ export default function App() {
     setDesktopCollapsed(!desktopCollapsed)
     rememberLayout(collapsedNavigationKey, !desktopCollapsed)
   }
-  function choose(target: string | null) {
-    chat.select(target)
+  function choose(target: string | null, projectId?: string) {
+    chat.select(target, projectId)
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
   }
   function newChat() {
+    if (projectId) { choose(null, projectClosed ? undefined : projectId); return }
     if (workspace?.kind !== "directory") { choose(null); return }
     setSidebar(false)
     setModelMenu(false)
@@ -146,6 +159,10 @@ export default function App() {
     setPanel(target)
     setSidebar(false)
     setModelMenu(false)
+  }
+  function manageProject(target?: string) {
+    setManagedProjectId(target)
+    showPanel("project")
   }
   function openFiles(trigger: HTMLElement) {
     fileTrigger.current = trigger
@@ -193,6 +210,9 @@ export default function App() {
   useEffect(() => {
     if (panel === "chat" && !managedSession) closeManagement()
   }, [panel, managedSession])
+  useEffect(() => {
+    if (panel === "project" && managedProjectId && (!managedProject || managedProject.archived)) setPanel(null)
+  }, [panel, managedProjectId, managedProject])
   async function send(continuation = false) {
     const message = continuation ? "请从上一条回复截断的地方继续。" : draft.trim()
     if (locked || !message) return
@@ -274,13 +294,42 @@ export default function App() {
     try {
       const target = await chat.changeModel(provider, name)
       if (!id && target) setDrafts(all => {
-        if (!all.new) return all
-        const { new: freshDraft, ...existing } = all
+        if (!all[draftKey]) return all
+        const { [draftKey]: freshDraft, ...existing } = all
         return { ...existing, [target]: existing[target] || freshDraft }
       })
     }
     catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
     finally { setSwitchingModel(false) }
+  }
+  function sessionList(rows: SessionMeta[]) {
+    return <ul>{rows.map(row => <li key={row.id}><button
+      title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
+      onClick={() => choose(row.id)} disabled={chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
+      {row.unreadable && <small className="chat-unreadable">读取失败</small>}</button>
+      <button type="button" className="chat-more" aria-label={"管理对话：" + row.title} title={"管理对话：" + row.title}
+        aria-haspopup="dialog" disabled={chat.creating} onPointerDown={rememberCaret}
+        onClick={e => manage(row.id, e.currentTarget)}>⋯</button></li>)}</ul>
+  }
+  const byProject = new Map<string | undefined, SessionMeta[]>()
+  for (const row of chat.sessions) {
+    const group = byProject.get(row.projectId)
+    if (group) group.push(row)
+    else byProject.set(row.projectId, [row])
+  }
+  const independent = byProject.get(undefined) ?? []
+  const archived = chat.projects.filter(item => item.archived && byProject.has(item.id))
+  const missing = [...byProject.keys()].filter(key => key && !chat.projects.some(item => item.id === key))
+  function projectGroup(item: Project) {
+    return <div key={item.id} className="project-group">
+      <div className="project-row"><button type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
+        disabled={chat.creating} title={item.name} onClick={() => item.archived
+          ? choose(byProject.get(item.id)?.[0]?.id ?? null) : choose(null, item.id)}>
+        <Icon name="folder" size={15}/><span>{item.name}</span></button>
+        {!item.archived && <button type="button" className="chat-more" title={"管理项目：" + item.name}
+          aria-label={"管理项目：" + item.name} aria-haspopup="dialog" disabled={chat.creating} onClick={() => manageProject(item.id)}>⋯</button>}
+      </div>{sessionList(byProject.get(item.id) ?? [])}
+    </div>
   }
   return <div className="app-shell">
     {drawerOpen && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
@@ -293,40 +342,43 @@ export default function App() {
       </header>
       <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={newChat}>
         <Icon name="plus" size={19}/>新对话</button>
-        <button className="nav-item files-nav" disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
+        <button className="nav-item files-nav" disabled={!workspace} aria-expanded={filesOpen && !!workspace} aria-controls={filesOpen && workspace ? "workspace-files" : undefined}
           onClick={e => openFiles(e.currentTarget)}><Icon name="folder"/>工作区文件</button>
       </div>
-      <section className="history-nav"><h2>最近对话</h2>
-        {chat.sessions.length ? <ul>{chat.sessions.map(row => <li key={row.id}><button
-          title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
-          onClick={() => choose(row.id)} disabled={chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
-          {row.unreadable && <small className="chat-unreadable">读取失败</small>}</button>
-          <button type="button" className="chat-more" aria-label={"管理对话：" + row.title} title={"管理对话：" + row.title}
-            aria-haspopup="dialog" disabled={chat.creating} onPointerDown={rememberCaret}
-            onClick={e => manage(row.id, e.currentTarget)}>⋯</button></li>)}</ul>
-          : <p className="empty-sessions">{loading ? "正在读取…" : "还没有对话"}</p>}
+      <section className="history-nav"><h2 className="project-nav-heading">项目
+        <button type="button" aria-label="新建项目" title="新建项目" disabled={!host || chat.creating}
+          onClick={() => manageProject()}><Icon name="plus" size={14}/></button></h2>
+        {chat.projects.filter(item => !item.archived).map(projectGroup)}
+        <h2 className="project-nav-heading">独立对话<button type="button" disabled={!host || chat.creating} title="新建独立对话"
+          aria-label="新建独立对话" onClick={() => choose(null)}><Icon name="plus" size={14}/></button></h2>
+        {independent.length ? sessionList(independent) : <p className="empty-sessions">{loading ? "正在读取…" : "还没有对话"}</p>}
+        {(archived.length > 0 || missing.length > 0) && <details className="archived-projects" key={projectClosed ? "active" : "list"}
+          open={projectClosed || undefined}><summary>已归档项目的对话</summary>{archived.map(projectGroup)}
+          {missing.map(key => <div key={key}>{sessionList(byProject.get(key) ?? [])}</div>)}</details>}
       </section>
       <div className="sidebar-foot">
         <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
-          <span><strong>{workspace?.name ?? "工作区"}</strong><small>{workspace?.kind === "directory" ? "本地文件夹" : "浏览器存储"}</small></span></div>
+          <span><strong>{project?.name ?? workspace?.name ?? "工作区"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspace?.kind === "directory" ? "本地文件夹" : "浏览器存储"}</small></span></div>
       </div>
     </aside>
     <main className="main-pane" inert={drawerOpen}><header className="workspace-header">
       <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
         title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
-        <span className="workspace-label" title={workspace?.name}>{workspace?.kind === "directory" ? workspace.name : "工作台"}</span>
+        <span className="workspace-label" title={project?.name ?? workspace?.name}>{project?.name ?? (workspace?.kind === "directory" ? workspace.name : "工作台")}</span>
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
       <div className="header-actions">
-        {desktopCollapsed && !narrowNavigation && <button className="tools-trigger" disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
+        {desktopCollapsed && !narrowNavigation && <button className="tools-trigger" disabled={!workspace} aria-expanded={filesOpen && !!workspace} aria-controls={filesOpen && workspace ? "workspace-files" : undefined}
           onClick={e => openFiles(e.currentTarget)}><Icon name="folder" size={16}/>工作区文件</button>}
-        <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+        <button className="tools-trigger" disabled={!workspace} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
       </div>
     </header>
     <div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
         {loading && !live && <p className="loading" role="status">正在加载工作区…</p>}
+        {projectClosed && <p className="notice">{project?.archived ? "项目已归档，可在此查看对话历史。" : "此项目当前不可用，已保留对话历史。"}</p>}
+        {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
         {welcome && <Welcome demo={demo} onPick={text => { setDraft(text); input.current?.focus() }}/>}
         {view.unreadable && <p className="notice">暂时无法读取这段对话。
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
@@ -335,9 +387,9 @@ export default function App() {
           <button type="button" className="secondary continue-reply" disabled={locked} onClick={() => void send(true)}>继续生成</button>}
         {live && <>{live.optimistic && view.history.length <= live.startCount && <TextMessage user text={live.optimistic}/>}
           <TextMessage text={live.stream} progress={live.progress}/></>}
-        {!live && status?.status === "waiting_user_reply" && <Questions key={status.pending.callId} pending={status.pending}
+        {!projectClosed && !live && status?.status === "waiting_user_reply" && <Questions key={status.pending.callId} pending={status.pending}
           onAnswer={answers => void chat.perform(agent => agent.resume(status.pending.callId, answers), "", expectedModel)} onStop={() => void chat.stop()}/>}
-        {!live && status?.status === "waiting_approval" && <ApprovalRequest pending={status.pending}
+        {!projectClosed && !live && status?.status === "waiting_approval" && <ApprovalRequest pending={status.pending}
           onDecide={allow => void chat.perform(agent => allow ? agent.approve(status.pending.approvalId) : agent.deny(status.pending.approvalId), "", expectedModel)}/>}
         {!live && status?.status === "unfinished" && <p className="notice">此轮执行尚未结束。
           <button className="text-action" onClick={() => void chat.stop()}>停止此轮</button></p>}
@@ -350,13 +402,13 @@ export default function App() {
       {chat.error && <div className="error-bar" role="alert"><span>{chat.error}</span>
         <button className="icon-button" aria-label="关闭提示" onClick={() => chat.setError("")}><Icon name="x" size={14}/></button></div>}
       <form className="composer" onSubmit={e => { e.preventDefault(); send() }}>
-        <textarea rows={1} ref={input} disabled={!host || loading} aria-label="消息" placeholder={waiting ? "请先完成上方的确认，再继续对话…" : "给 Smith 发送消息…"}
+        <textarea rows={1} ref={input} disabled={!host || loading || projectClosed} aria-label="消息" placeholder={projectClosed ? "此项目的历史对话仅供查阅" : waiting ? "请先完成上方的确认，再继续对话…" : "给 Smith 发送消息…"}
           value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); send() }
           }}/>
         <div className="composer-tools">
           <button ref={attachment} type="button" className="attach-button icon-button" aria-label="打开工作区文件" title="工作区文件"
-            disabled={!host} aria-expanded={filesOpen} aria-controls={filesOpen ? "workspace-files" : undefined}
+            disabled={!workspace} aria-expanded={filesOpen && !!workspace} aria-controls={filesOpen && workspace ? "workspace-files" : undefined}
             onClick={e => openFiles(e.currentTarget)}><Icon name="clip" size={17}/></button><span className="composer-rule"/>
           <div className="model-control" ref={menu}>
             <button type="button" className="model-button" disabled={locked} aria-label="切换模型"
@@ -383,16 +435,23 @@ export default function App() {
       </form>
       <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : provider?.hasKey ? "自带密钥" : "检查提供方设置"}</span>
         <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span>
-        <ContextMeter key={id ?? "new"} host={host} sessionId={id} draft={draft} model={expectedModel} modelLabel={modelLabel}
+        <ContextMeter key={draftKey} host={host} sessionId={id} draft={draft} model={expectedModel} modelLabel={modelLabel}
+          workspaceId={workspaceId} projectId={projectId}
           textOnly={Boolean(modelName && provider?.textOnlyModels.includes(modelName))}
           snapshot={live?.contextUsage === undefined ? status?.contextUsage : live.contextUsage}
-          available={Boolean(host && (live || !loading) && !view.unreadable && !session?.unreadable)}
+          available={Boolean(host && !projectClosed && (live || !loading) && !view.unreadable && !session?.unreadable)}
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
     </div></div></main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
+    {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject}
+      onClose={() => setPanel(null)} onChange={async created => {
+        await chat.projectChanged()
+        if (created) choose(null, created.id)
+      }}/>}
     {filesOpen && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
       drafts={fileDrafts.current} docked={wideFiles || panel !== null} onClose={closeFiles} switching={chat.creating}
+      project={project} root={root} onSelectRoot={rootId => { if (project) setRootChoice({ projectId: project.id, rootId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
@@ -407,7 +466,7 @@ export default function App() {
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
-      {workspace && <ToolCatalog tools={host.listTools(workspace.id)}/>}</div>
+      {workspace && <ToolCatalog tools={host.listTools(workspaceId, projectId)}/>}</div>
     </dialog>}
   </div>
 }

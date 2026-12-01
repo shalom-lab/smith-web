@@ -4,9 +4,9 @@ import { BrowserDirectoryWorkspaceFiles, StorageWorkspaceFiles, failure, success
 export const virtualWorkspaceId = "browser-workspace"
 
 type DirectoryHandle = FileSystemDirectoryHandle & {
-  requestPermission(options: { mode: "readwrite" }): Promise<PermissionState>
+  requestPermission(options: { mode: "read" | "readwrite" }): Promise<PermissionState>
 }
-type PickerWindow = Window & { showDirectoryPicker?(options: { mode: "readwrite"; id: string }): Promise<DirectoryHandle> }
+type PickerWindow = Window & { showDirectoryPicker?(options: { mode: "read" | "readwrite"; id: string }): Promise<DirectoryHandle> }
 type DirectoryStore = { id: string; handle: DirectoryHandle }
 
 export interface WebWorkspace {
@@ -16,7 +16,7 @@ export interface WebWorkspace {
   readonly files: WorkspaceFiles
   listDirectory(directory: string, signal: AbortSignal): Promise<Result<WorkspaceEntry[]>>
   listPaths(signal: AbortSignal): Promise<Result<string[]>>
-  requestAccess(): Promise<Result<void>>
+  requestAccess(mode?: "read" | "readwrite"): Promise<Result<void>>
 }
 
 function unavailable() { return failure("原文件夹连接不可用。请重新选择文件夹开启新对话。", 410) }
@@ -47,13 +47,39 @@ function transaction<T>(db: IDBDatabase, mode: IDBTransactionMode, operation: (s
 export class WebWorkspaces {
   readonly canPick = typeof (window as PickerWindow).showDirectoryPicker === "function"
   private readonly known = new Map<string, WebWorkspace>()
-  private readonly virtual: WebWorkspace
   private db?: Promise<IDBDatabase>
   private closed = false
+  private releaseScratch?: () => void
 
-  constructor(private readonly dbName: string, store: IStorage, private readonly owner: SessionOwnership) {
-    const files = new StorageWorkspaceFiles(store, virtualWorkspaceId, owner)
-    this.virtual = { id: virtualWorkspaceId, name: "浏览器工作区", kind: "virtual", files,
+  constructor(private readonly dbName: string, private readonly store: IStorage, private readonly owner: SessionOwnership) {}
+
+  newScratchId() { return "virtual-" + crypto.randomUUID() }
+
+  /** Duplicated tabs can copy sessionStorage. Keep one live editor for each unclaimed draft. */
+  async leaseScratch(saved?: string): Promise<string> {
+    this.releaseScratch?.()
+    let id = saved && saved !== virtualWorkspaceId && this.isVirtual(saved) ? saved : this.newScratchId()
+    while (!this.closed) {
+      const candidate = id
+      const available = await new Promise<boolean>((resolve, reject) => {
+        void navigator.locks.request(JSON.stringify([this.dbName, "draft-workspace", candidate]), { ifAvailable: true }, lock => {
+          if (!lock || this.closed) { resolve(false); return }
+          return new Promise<void>(release => { this.releaseScratch = release; resolve(true) })
+        }).catch(reject)
+      })
+      if (available) return candidate
+      id = this.newScratchId()
+    }
+    throw new Error("工作区已关闭")
+  }
+
+  private isVirtual(id: string) {
+    return id === virtualWorkspaceId || /^virtual-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+  }
+
+  private virtualWorkspace(id: string): WebWorkspace {
+    const files = new StorageWorkspaceFiles(this.store, id, this.owner)
+    return { id, name: id === virtualWorkspaceId ? "原浏览器工作区" : "浏览器工作区", kind: "virtual", files,
       listPaths: signal => files.listPaths(signal), listDirectory: (dir, signal) => files.listDirectory(dir, signal),
       requestAccess: async () => success(undefined) }
   }
@@ -66,21 +92,21 @@ export class WebWorkspaces {
     })
   }
 
-  close() { this.closed = true; void this.db?.then(db => db.close(), () => {}); this.known.clear() }
+  close() { this.closed = true; this.releaseScratch?.(); void this.db?.then(db => db.close(), () => {}); this.known.clear() }
 
   private remember({ id, handle }: DirectoryStore): WebWorkspace {
     const existing = this.known.get(id)
     if (existing?.files instanceof BrowserDirectoryWorkspaceFiles) return existing
-    if (!id || id === virtualWorkspaceId || handle?.kind !== "directory" || typeof handle.getFileHandle !== "function")
+    if (!id || this.isVirtual(id) || handle?.kind !== "directory" || typeof handle.getFileHandle !== "function")
       throw new Error("保存的目录句柄无效")
     const files = new BrowserDirectoryWorkspaceFiles(handle, id, this.owner)
     const mount: WebWorkspace = { id, name: handle.name, kind: "directory", files,
       listDirectory: (dir, signal) => files.listDirectory(dir, signal),
       listPaths: async () => failure("请按目录浏览本地文件夹", 400),
-      async requestAccess() {
+      async requestAccess(mode = "readwrite") {
         try {
-          if (await handle.requestPermission({ mode: "readwrite" }) === "granted") return success(undefined)
-          return failure("尚未获得目录读写权限", 403)
+          if (await handle.requestPermission({ mode }) === "granted") return success(undefined)
+          return failure("尚未获得所需的目录权限", 403)
         } catch (error) { return errorResult(error) }
       } }
     this.known.set(id, mount)
@@ -88,13 +114,17 @@ export class WebWorkspaces {
   }
 
   isBound(id: string) {
-    return id === virtualWorkspaceId || this.known.get(id)?.files instanceof BrowserDirectoryWorkspaceFiles
+    return this.isVirtual(id) || this.known.get(id)?.files instanceof BrowserDirectoryWorkspaceFiles
   }
 
   for(id = virtualWorkspaceId): WebWorkspace {
-    if (id === virtualWorkspaceId) return this.virtual
     const existing = this.known.get(id)
     if (existing) return existing
+    if (this.isVirtual(id)) {
+      const workspace = this.virtualWorkspace(id)
+      this.known.set(id, workspace)
+      return workspace
+    }
     const files = { readText: async () => unavailable(), writeText: async () => unavailable(), listDirectory: async () => unavailable() }
     const disconnected: WebWorkspace = { id, kind: "directory", name: "未连接的本地文件夹", files,
       listDirectory: files.listDirectory, listPaths: async () => unavailable(), requestAccess: async () => unavailable() }
@@ -117,12 +147,12 @@ export class WebWorkspaces {
     }))
   }
 
-  async pick(): Promise<Result<WebWorkspace | null>> {
+  async pick(mode: "read" | "readwrite" = "readwrite"): Promise<Result<WebWorkspace | null>> {
     const picker = (window as PickerWindow).showDirectoryPicker
     if (!picker) return failure("此浏览器不支持打开本地文件夹", 501)
     try {
       // Keep the picker in the originating button's user activation.
-      const handle = await picker.call(window, { mode: "readwrite", id: "smith-project" })
+      const handle = await picker.call(window, { mode, id: "smith-project" })
       return await this.owner.runExclusive("smith:web:mount-directory", async () => {
         const db = await this.database()
         const entries: DirectoryStore[] = await transaction(db, "readonly", store => store.getAll())

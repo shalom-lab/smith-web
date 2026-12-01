@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { MAX_WORKSPACE_BYTES, OPENAI_COMPATIBLE_PRESETS, OPENAI_PROTOCOLS, type OpenAIProtocol, type Result } from "smith-agent-harness"
+import { MAX_WORKSPACE_BYTES, OPENAI_COMPATIBLE_PRESETS, OPENAI_PROTOCOLS, type OpenAIProtocol, type Project, type ProjectRoot, type Result } from "smith-agent-harness"
 import { Icon, type IconName } from "./Icons"
 import type { WebHost } from "./host"
 import { ProviderModelPicker } from "./ProviderModelPicker"
@@ -7,7 +7,7 @@ import "./Panels.css"
 
 interface PanelProps { host: WebHost; onClose: () => void }
 
-function Drawer({ title, icon, onClose, children, docked = false, id }: {
+export function Drawer({ title, icon, onClose, children, docked = false, id }: {
   title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; id?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -201,6 +201,9 @@ type Workspace = ReturnType<WebHost["workspaceFor"]>
 interface FilesProps extends PanelProps {
   docked: boolean
   workspace: Workspace
+  project?: Project
+  root?: ProjectRoot
+  onSelectRoot: (id: string) => void
   drafts: Map<string, FileDraft>
   switching: boolean
   onOpenDirectory: () => Promise<void>
@@ -208,7 +211,7 @@ interface FilesProps extends PanelProps {
 }
 const isDirty = (draft: FileDraft | null) => draft && (draft.text !== draft.savedText || (draft.revision === null && Boolean(draft.path)))
 
-export function FilesPanel({ host, workspace, drafts, onClose, docked, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+export function FilesPanel({ host, workspace, project, root, onSelectRoot, drafts, onClose, docked, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const [directory, setDirectory] = useState("")
   const [entries, setEntries] = useState<{ path: string; kind: "file" | "directory" }[]>([])
   const [draft, setDraft] = useState<FileDraft | null>(() => drafts.get(workspace.id) ?? null)
@@ -224,20 +227,22 @@ export function FilesPanel({ host, workspace, drafts, onClose, docked, switching
   const scope = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const native = workspace.kind === "directory"
+  const readonly = root?.mode === "read-only"
+  const hierarchical = native || !!project
   const refresh = useCallback(async () => {
     const request = ++version.current
     const signal = scope.current?.signal
     if (!signal || signal.aborted) return
-    const result = native ? await workspace.listDirectory(directory, signal) : await workspace.listPaths(signal)
+    const result = hierarchical ? await workspace.listDirectory(directory, signal) : await workspace.listPaths(signal)
     if (signal.aborted || request !== version.current) return
     setLoading(false)
     if (result.ok) setEntries(result.data.map(entry => typeof entry === "string" ? { path: entry, kind: "file" as const } : entry))
     else { setEntries([]); setError(result.msg) }
-  }, [workspace, native, directory])
+  }, [workspace, hierarchical, directory])
   useEffect(() => {
     const controller = new AbortController()
     scope.current = controller
-    setEntries([]); setLoading(true)
+    setEntries([]); setLoading(true); setBusy(false)
     void refresh()
     return () => { controller.abort(); ++version.current }
   }, [refresh])
@@ -308,26 +313,30 @@ export function FilesPanel({ host, workspace, drafts, onClose, docked, switching
   }}>
     <div className="sw-panel-body">
       <div className="sw-workspace">
-        <strong>{workspace.name}</strong>
-        <p>{native ? "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"}</p>
+        {project && root ? <label className="sw-field">项目目录<select aria-label="项目目录" value={root.id} disabled={busy}
+          onChange={event => onSelectRoot(event.target.value)}>{project.roots.map(item => <option key={item.id} value={item.id}>
+            {item.label}{project.roots.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
+            {item.id === project.primaryRootId ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+          </option>)}</select></label> : <strong>{workspace.name}</strong>}
+        <p>{native ? readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"}</p>
         <div className="sw-actions">
-          {host.canPickWorkspace && <button type="button" className="sw-secondary" disabled={busy || switching}
+          {!project && host.canPickWorkspace && <button type="button" className="sw-secondary" disabled={busy || switching}
             title="为选中的目录新建对话" onClick={() => void connect(onOpenDirectory)}><Icon name="folder" size={15}/>打开本地文件夹</button>}
           {native && <button type="button" className="sw-secondary" disabled={busy || switching} onClick={() => void connect(async () => {
             const result = await workspace.requestAccess()
             if (!result.ok) throw new Error(result.msg)
             setNotice("已连接文件夹。"); await refresh()
           })}>重新连接文件夹</button>}
-          {native && <button type="button" className="text-action" disabled={busy || switching}
+          {native && !project && <button type="button" className="text-action" disabled={busy || switching}
             onClick={onBrowserWorkspace}>返回浏览器工作区</button>}
         </div>
       </div>
       <div className="sw-actions">
-        <button type="button" className="sw-secondary" disabled={busy} onClick={() => {
+        <button type="button" className="sw-secondary" disabled={busy || readonly} onClick={() => {
           if (mayLeave()) { setDraft({ ...blankDraft, path: directory ? directory + "/" : "" }); setNotice(""); setError("") }
         }}><Icon name="plus" size={16}/>新建文件</button>
-        <button type="button" className="sw-secondary" disabled={busy} onClick={() => input.current?.click()}><Icon name="clip" size={16}/>导入文本</button>
-        <input hidden aria-label="选择文本文件" ref={input} type="file" onChange={async event => {
+        <button type="button" className="sw-secondary" disabled={busy || readonly} onClick={() => input.current?.click()}><Icon name="clip" size={16}/>导入文本</button>
+        <input hidden disabled={readonly} aria-label="选择文本文件" ref={input} type="file" onChange={async event => {
           const file = event.target.files?.[0]
           event.target.value = ""
           if (!file || !mayLeave()) return
@@ -347,12 +356,12 @@ export function FilesPanel({ host, workspace, drafts, onClose, docked, switching
         {loading ? <p>正在读取文件…</p> : entries.length ? entries.map(({ path, kind }) =>
           <button type="button" disabled={busy} key={path} aria-pressed={kind === "file" ? draft?.path === path : undefined}
             onClick={() => kind === "directory" ? enter(path) : void openFile(path)}>
-            <Icon name={kind === "directory" ? "folder" : "file"} size={16}/><span>{native ? path.split("/").at(-1) : path}</span><Icon name="chevron" size={14}/>
+            <Icon name={kind === "directory" ? "folder" : "file"} size={16}/><span>{hierarchical ? path.split("/").at(-1) : path}</span><Icon name="chevron" size={14}/>
           </button>) : !error && <p>{native ? "此目录为空。" : "工作区里还没有文件。"}</p>}
       </div>
       {draft && <form className="sw-file-editor" onSubmit={async event => {
         event.preventDefault()
-        if (busy) return
+        if (busy || readonly) return
         setBusy(true); setError(""); setNotice("")
         const signal = scope.current!.signal
         const result = await workspace.files.writeText(draft.path, draft.text, draft.revision, signal)
@@ -365,12 +374,12 @@ export function FilesPanel({ host, workspace, drafts, onClose, docked, switching
         setDraft({ ...draft, revision: result.data.revision, savedText: draft.text })
         setNotice("文件已保存。"); await refresh()
       }}>
-        <label className="sw-field">文件路径<input required disabled={busy || draft.revision !== null} value={draft.path}
+        <label className="sw-field">文件路径<input required disabled={busy || readonly || draft.revision !== null} value={draft.path}
           onChange={event => setDraft({ ...draft, path: event.target.value })} placeholder="docs/notes.md" spellCheck={false}/></label>
-        <label className="sw-field">文件内容<textarea rows={10} disabled={busy} value={draft.text} spellCheck={false}
+        <label className="sw-field">文件内容<textarea rows={10} disabled={busy} readOnly={readonly} value={draft.text} spellCheck={false}
           onChange={event => { setNotice(""); setDraft({ ...draft, text: event.target.value }) }}/></label>
         <div className="sw-actions sw-file-actions">
-          <button type="submit" className="sw-primary" disabled={busy}><Icon name="check" size={16}/>保存文件</button>
+          <button type="submit" className="sw-primary" disabled={busy || readonly}><Icon name="check" size={16}/>保存文件</button>
           {draft.revision !== null && <button type="button" className="sw-secondary" disabled={busy}
             title="下载编辑器中的当前内容，包含尚未保存的修改" onClick={download}><Icon name="download" size={16}/>下载到本机</button>}
         </div>
