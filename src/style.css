@@ -34,7 +34,7 @@ button, h1, h2, h3, p { margin: 0; }
 .brand-icon img { width: 30px; height: 30px; }
 .brand-name { font: 750 32px/.95 "Inter", "Segoe UI", sans-serif; letter-spacing: -2.3px; color: #fbfcf5; }
 .brand-name span { color: var(--lime); }
-.nav-main { display: grid; gap: 12px; padding: 0 16px; }
+.nav-main { display: grid; padding: 0 16px; }
 .new-chat, .nav-item { border: 0; display: flex; align-items: center; text-align: left; font-size: 13px; font-weight: 550; gap: 11px; }
 .new-chat { background: var(--lime); color: #181e12; border-radius: 7px; height: 41px; padding: 0 13px; font-weight: 700; }
 .new-chat:hover:not(:disabled) { background: #c9ff80; }
@@ -77,7 +77,7 @@ button, h1, h2, h3, p { margin: 0; }
 .profile-dot { margin-left: auto; margin-right: 4px; }
 .main-pane { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 @media (min-width: 1040px) {
-  .app-shell:has(.sw-file-dock) .main-pane { container-type: inline-size; }
+  .app-shell:has(.sw-file-dock:not([hidden])) .main-pane { container-type: inline-size; }
 }
 @container (max-width: 620px) {
   .main-pane .flow, .main-pane .composer-inner { width: calc(100% - 36px); }
@@ -93,8 +93,9 @@ button, h1, h2, h3, p { margin: 0; }
 .chat-title:hover { background: #e9eddf; }
 .headline i { font-style: normal; color: #a5aa9a; font-size: 15px; }
 .workspace-label { color: var(--muted); flex: none; }
-.headline .navigation-toggle { flex: none; border: 1px solid #d0d3c7; background: #fcfcf6; color: #454d3f; }
-.headline .navigation-toggle:hover { background: #eff1e6; }
+.workspace-header .navigation-toggle { flex: none; border: 1px solid #d0d3c7; background: #fcfcf6; color: #454d3f; }
+.workspace-header .navigation-toggle:hover { background: #eff1e6; }
+.workspace-header .workspace-toggle[aria-expanded="true"] { background: #e6ecd9; border-color: #b8c5a7; }
 .tools-trigger { white-space: nowrap; flex-shrink: 0; border: 1px solid #d0d3c7; padding: 6px 10px; background: #fcfcf6; border-radius: 6px; display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; }
 .tools-trigger:hover, .secondary:hover { background: #eff1e6; }
 .scroll-area { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
@@ -137,8 +138,6 @@ button, h1, h2, h3, p { margin: 0; }
 .composer-tools, .composer-foot { display: flex; align-items: center; gap: 7px; }
 .icon-button { display: inline-flex; justify-content: center; align-items: center; border: 0; background: transparent; border-radius: 5px; width: 32px; height: 32px; color: inherit; }
 .icon-button:hover { background: #777e7015; }
-.attach-button { height: 29px; width: 28px; color: #565e4e; }
-.composer-rule { height: 15px; width: 1px; background: var(--line); }
 .model-control { position: relative; min-width: 0; }
 .model-button { display: flex; align-items: center; gap: 6px; border: 0; border-radius: 5px; padding: 4px 5px; background: transparent; color: #525b49; min-width: 0; max-width: 100%; font: 12px/1.4 var(--mono); }
 .model-button span { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }

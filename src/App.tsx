@@ -48,9 +48,9 @@ const collapsedNavigationKey = "smith-web-navigation-collapsed"
 const filesBreakpoint = "(min-width: 1040px)"
 const filesDockKey = "smith-web-files-docked"
 
-function layoutPreference(key: string): boolean {
-  try { return localStorage.getItem(key) === "true" }
-  catch { return false }
+function layoutPreference(key: string, fallback = false): boolean {
+  try { return (localStorage.getItem(key) ?? String(fallback)) === "true" }
+  catch { return fallback }
 }
 function rememberLayout(key: string, value: boolean) {
   try { localStorage.setItem(key, String(value)) }
@@ -85,10 +85,10 @@ export default function App() {
   const [narrowNavigation, setNarrowNavigation] = useState(() => matchMedia(navigationBreakpoint).matches)
   const [desktopCollapsed, setDesktopCollapsed] = useState(() => layoutPreference(collapsedNavigationKey))
   const [wideFiles, setWideFiles] = useState(() => matchMedia(filesBreakpoint).matches)
-  const [filesOpen, setFilesOpen] = useState(() => wideFiles && layoutPreference(filesDockKey))
-  const fileTrigger = useRef<HTMLElement | null>(null)
+  const [desktopFilesOpen, setDesktopFilesOpen] = useState(() => layoutPreference(filesDockKey, true))
+  const [mobileFilesOpen, setMobileFilesOpen] = useState(false)
+  const fileTrigger = useRef<HTMLButtonElement>(null)
   const fileDrafts = useRef(new Map<string, FileDraft>())
-  const attachment = useRef<HTMLButtonElement>(null)
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
@@ -118,6 +118,8 @@ export default function App() {
   const workspaceId = projectId ? undefined : id ? session?.workspaceId : chat.scratchId
   const workspace = host && (!id || (session && !session.unreadable)) && !projectClosed
     ? project && root ? host.projectWorkspace(project, root.id) : host.workspaceFor(workspaceId) : null
+  const filesOpen = !!workspace && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel)
+  const filesLabel = filesOpen ? "收起工作区" : "展开工作区"
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
   const providerId = session?.providerId ?? settings?.defaultModel?.providerId
   const modelName = session?.modelName ?? settings?.defaultModel?.modelName
@@ -164,24 +166,15 @@ export default function App() {
     setManagedProjectId(target)
     showPanel("project")
   }
-  function openFiles(trigger: HTMLElement) {
-    fileTrigger.current = trigger
+  function showFiles(open: boolean) {
     setSidebar(false)
     setModelMenu(false)
-    setFilesOpen(true)
     if (wideFiles) {
-      rememberLayout(filesDockKey, true)
-      requestAnimationFrame(() => document.getElementById("workspace-files")?.focus())
-    }
-  }
-  function closeFiles() {
-    setFilesOpen(false)
-    if (wideFiles) rememberLayout(filesDockKey, false)
-    requestAnimationFrame(() => {
-      const trigger = fileTrigger.current
-      if (trigger?.isConnected && trigger.offsetParent && !trigger.closest("[inert]") && getComputedStyle(trigger).visibility === "visible") trigger.focus()
-      else attachment.current?.focus()
-    })
+      setDesktopFilesOpen(open)
+      rememberLayout(filesDockKey, open)
+      if (open) requestAnimationFrame(() => document.getElementById("workspace-files")?.focus())
+    } else setMobileFilesOpen(open)
+    if (!open) requestAnimationFrame(() => fileTrigger.current?.focus())
   }
   function manage(target: string, trigger: HTMLElement) {
     managementTrigger.current = trigger
@@ -265,7 +258,12 @@ export default function App() {
   }, [])
   useEffect(() => {
     const media = matchMedia(filesBreakpoint)
-    const resize = () => setWideFiles(media.matches)
+    const resize = () => {
+      if (document.getElementById("workspace-files")?.contains(document.activeElement))
+        requestAnimationFrame(() => fileTrigger.current?.focus())
+      setMobileFilesOpen(false)
+      setWideFiles(media.matches)
+    }
     media.addEventListener("change", resize)
     return () => media.removeEventListener("change", resize)
   }, [])
@@ -341,10 +339,7 @@ export default function App() {
         <button className="mobile-close icon-button" aria-label="收起导航" onClick={() => setSidebar(false)}><Icon name="x"/></button>
       </header>
       <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={newChat}>
-        <Icon name="plus" size={19}/>新对话</button>
-        <button className="nav-item files-nav" disabled={!workspace} aria-expanded={filesOpen && !!workspace} aria-controls={filesOpen && workspace ? "workspace-files" : undefined}
-          onClick={e => openFiles(e.currentTarget)}><Icon name="folder"/>工作区文件</button>
-      </div>
+        <Icon name="plus" size={19}/>新对话</button></div>
       <section className="history-nav"><h2 className="project-nav-heading">项目
         <button type="button" aria-label="新建项目" title="新建项目" disabled={!host || chat.creating}
           onClick={() => manageProject()}><Icon name="plus" size={14}/></button></h2>
@@ -369,9 +364,11 @@ export default function App() {
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
       <div className="header-actions">
-        {desktopCollapsed && !narrowNavigation && <button className="tools-trigger" disabled={!workspace} aria-expanded={filesOpen && !!workspace} aria-controls={filesOpen && workspace ? "workspace-files" : undefined}
-          onClick={e => openFiles(e.currentTarget)}><Icon name="folder" size={16}/>工作区文件</button>}
         <button className="tools-trigger" disabled={!workspace} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+        <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={!workspace}
+          aria-label={filesLabel} title={filesLabel} aria-expanded={filesOpen} aria-controls={workspace ? "workspace-files" : undefined}
+          aria-haspopup={wideFiles ? undefined : "dialog"}
+          onClick={() => showFiles(!filesOpen)}><Icon name="panelRight"/></button>
       </div>
     </header>
     <div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
@@ -407,9 +404,6 @@ export default function App() {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); send() }
           }}/>
         <div className="composer-tools">
-          <button ref={attachment} type="button" className="attach-button icon-button" aria-label="打开工作区文件" title="工作区文件"
-            disabled={!workspace} aria-expanded={filesOpen && !!workspace} aria-controls={filesOpen && workspace ? "workspace-files" : undefined}
-            onClick={e => openFiles(e.currentTarget)}><Icon name="clip" size={17}/></button><span className="composer-rule"/>
           <div className="model-control" ref={menu}>
             <button type="button" className="model-button" disabled={locked} aria-label="切换模型"
               aria-expanded={modelMenu} onClick={() => setModelMenu(!modelMenu)}>
@@ -449,8 +443,8 @@ export default function App() {
         await chat.projectChanged()
         if (created) choose(null, created.id)
       }}/>}
-    {filesOpen && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
-      drafts={fileDrafts.current} docked={wideFiles || panel !== null} onClose={closeFiles} switching={chat.creating}
+    {host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
+      drafts={fileDrafts.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
       project={project} root={root} onSelectRoot={rootId => { if (project) setRootChoice({ projectId: project.id, rootId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}

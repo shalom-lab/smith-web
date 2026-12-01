@@ -30,6 +30,12 @@ async function click(text) {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
+async function openWorkspace() {
+  const toggle = await until(() => button("展开工作区") || button("收起工作区"), "Workspace toggle unavailable")
+  if (toggle.getAttribute("aria-expanded") === "false") await click("展开工作区")
+  await until(() => elements("#workspace-files")[0], "Workspace panel did not open")
+}
+
 function setValue(element, value) {
   // The native setter also exercises React's controlled input handlers.
   const win = frame.contentWindow
@@ -295,7 +301,7 @@ async function main() {
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
   await verifySidebar({ frame, doc, button, click, reload, expect, until })
-  await verifyDirectoryWorkspace({ frame, elements, button, click, send, reload, contains, expect, until })
+  await verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, send, reload, contains, expect, until })
   await click("可用工具")
   const fileGroup = await until(() => elements(".tool-catalog section").find(group =>
     group.querySelector("h3")?.textContent === "工作区文件"), "Granted file tools are missing their category")
@@ -333,7 +339,7 @@ async function main() {
   await until(() => contains("已收到你的回答") && !button("停止生成"), "Local question could not resume")
   await click("新对话")
   await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
-  await verifyProjects({ frame, elements, button, click, setValue, send, reload, contains, expect, until })
+  await verifyProjects({ frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
   await click("上下文占用")
@@ -349,7 +355,7 @@ async function main() {
   await until(() => contains("hello.txt") && contains("Hello from Smith"), "File approval preview was not shown")
   await reload()
   await until(() => contains("hello.txt") && contains("Hello from Smith"), "File approval was lost after reload")
-  await click("工作区文件")
+  await openWorkspace()
   await until(() => contains("工作区里还没有文件"), "Unapproved tool write was already visible")
   const messageInput = elements('textarea[aria-label="消息"]')[0]
   messageInput.focus()
@@ -359,7 +365,7 @@ async function main() {
   await click("hello.txt")
   await until(() => elements(".sw-file-editor textarea").some(el => el.value === "Hello from Smith"), "File editor disagrees with tool output")
   await verifyFiles({ frame, doc, elements, setValue, click, button, reload, expect, until })
-  await click("关闭面板")
+  await click("收起工作区")
   await send("read fixture")
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "Saved file was not readable")
   await pin("Alpha", "shared-model")

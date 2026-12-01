@@ -1,5 +1,5 @@
 // Model traffic goes to the local fixture server. The UI, file handles and persisted approvals are real.
-export async function verifyProjects({ frame, elements, button, click, setValue, send, reload, contains, expect, until }) {
+export async function verifyProjects({ frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until }) {
   const sessionId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
   const rootSelect = () => elements('select[aria-label="项目目录"]')[0]
   const editor = () => elements(".sw-file-editor textarea")[0]
@@ -28,7 +28,7 @@ export async function verifyProjects({ frame, elements, button, click, setValue,
   await textReply("legacy browser chat")
   await seedLegacyWorkspace(sessionId())
   await reload()
-  await click("工作区文件")
+  await openWorkspace()
   await until(() => contains("原浏览器工作区") && button("legacy.md"), "Legacy chat lost its original virtual filesystem")
   await click("legacy.md")
   await until(() => editor()?.value === "shared legacy content", "Legacy chat read a fresh scratch directory")
@@ -52,7 +52,7 @@ export async function verifyProjects({ frame, elements, button, click, setValue,
   await click("private chat one")
   await click("private.md")
   await until(() => editor()?.value === "first chat only", "First chat lost its own draft workspace")
-  await click("关闭面板")
+  await click("收起工作区")
 
   await click("新建项目")
   setValue(await until(() => elements(".project-form input")[0], "Missing project name"), "手册")
@@ -83,7 +83,7 @@ export async function verifyProjects({ frame, elements, button, click, setValue,
   await click("添加本地目录")
   await until(() => elements(".project-root").length === 2 && button("归档项目"), "Native root was not attached")
   await closeSettings()
-  await click("工作区文件")
+  await openWorkspace()
   const selector = await until(() => rootSelect()?.options.length === 2 && rootSelect(), "File panel did not enumerate both roots")
   const other = [...selector.options].find(item => item.text.includes("reference")).value
   select(selector, other)
@@ -122,13 +122,13 @@ export async function verifyProjects({ frame, elements, button, click, setValue,
   select(elements(".project-form select")[0], "directory")
   await click("选择文件夹并创建")
   await until(() => button("管理项目：本地主目录") && !elements("dialog[open]").length, "Native primary project was not created")
-  await click("工作区文件")
+  await openWorkspace()
   await until(() => rootSelect()?.selectedOptions[0]?.text.includes("reference · 主目录") && button("hello.txt"),
     "A project with a native primary used a different filesystem")
   await click("hello.txt")
   await until(() => editor()?.value === "reference copy", "Archiving removed the original native file")
   await click("新建独立对话")
-  if (elements("#workspace-files").length) await click("关闭面板")
+  if (elements("#workspace-files").length) await click("收起工作区")
 }
 
 async function seedLegacyWorkspace(id) {

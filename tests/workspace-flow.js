@@ -12,7 +12,7 @@ async function readText(directory, path) {
   return (await handle.getFile()).text()
 }
 
-export async function verifyDirectoryWorkspace({ frame, elements, button, click, send, reload, contains, expect, until }) {
+export async function verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, send, reload, contains, expect, until }) {
   const currentId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
   // The runner owns the verification handles so that reloading the application keeps their realm alive.
   const root = await navigator.storage.getDirectory()
@@ -27,7 +27,7 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
     expect(options.mode === "readwrite" && picks.length, "Unexpected directory selection")
     return picks.shift()
   }
-  await click("工作区文件")
+  await openWorkspace()
   await click("打开本地文件夹")
   await until(() => button("chapters") && currentId(), "Project A was not bound")
   const idA = currentId()
@@ -71,5 +71,5 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
     await until(() => !button("管理当前对话"), "Fixture chat remained selected after deletion")
   }
   await until(() => contains("工作区里还没有文件"), "Virtual workspace was not selected after cleanup")
-  await click("关闭面板")
+  await click("收起工作区")
 }

@@ -7,21 +7,21 @@ import "./Panels.css"
 
 interface PanelProps { host: WebHost; onClose: () => void }
 
-export function Drawer({ title, icon, onClose, children, docked = false, id }: {
-  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; id?: string
+export function Drawer({ title, icon, onClose, children, docked = false, open = true, id }: {
+  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog) return
+    if (!dialog || !open) return
     dialog.showModal()
     return () => dialog.close()
-  }, [docked])
+  }, [docked, open])
   const header = <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>
     <h2 id={titleId}>{title}</h2><button type="button" className="sw-panel-close" aria-label="关闭面板" onClick={onClose}><Icon name="x"/></button>
   </header>
-  if (docked) return <aside id={id} className="sw-panel sw-file-dock" tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside>
+  if (docked) return <aside id={id} className="sw-panel sw-file-dock" hidden={!open} tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside>
   return <dialog id={id} ref={ref} className="sw-panel sw-drawer" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {
@@ -199,6 +199,7 @@ export interface FileDraft { path: string; text: string; savedText: string; revi
 const blankDraft: FileDraft = { path: "", text: "", savedText: "", revision: null }
 type Workspace = ReturnType<WebHost["workspaceFor"]>
 interface FilesProps extends PanelProps {
+  open: boolean
   docked: boolean
   workspace: Workspace
   project?: Project
@@ -211,7 +212,7 @@ interface FilesProps extends PanelProps {
 }
 const isDirty = (draft: FileDraft | null) => draft && (draft.text !== draft.savedText || (draft.revision === null && Boolean(draft.path)))
 
-export function FilesPanel({ host, workspace, project, root, onSelectRoot, drafts, onClose, docked, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+export function FilesPanel({ host, workspace, project, root, onSelectRoot, drafts, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const [directory, setDirectory] = useState("")
   const [entries, setEntries] = useState<{ path: string; kind: "file" | "directory" }[]>([])
   const [draft, setDraft] = useState<FileDraft | null>(() => drafts.get(workspace.id) ?? null)
@@ -243,29 +244,33 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
     const controller = new AbortController()
     scope.current = controller
     setEntries([]); setLoading(true); setBusy(false)
-    void refresh()
     return () => { controller.abort(); ++version.current }
   }, [refresh])
-  const path = draft?.path
-  const revision = draft?.revision
   useEffect(() => {
+    if (open) void refresh()
+  }, [open, refresh])
+  const revision = draft?.revision
+  const path = revision ? draft?.path : undefined
+  useEffect(() => {
+    if (!open) return
     const controller = new AbortController()
     let request = 0
-    async function updateFiles() {
+    async function refreshEditor() {
       const current = ++request
-      void refresh()
       if (!path || !revision) return
       const latest = await workspace.files.readText(path, controller.signal)
       if (controller.signal.aborted || current !== request || !latest.ok || latest.data.revision === revision) return
       setDraft(open => open?.path === path && open.revision === revision && open.text === open.savedText
         ? { path, ...latest.data, savedText: latest.data.text } : open)
     }
+    function updateFiles() { void refresh(); void refreshEditor() }
+    void refreshEditor()
     const unsubscribe = host.smith.events.subscribe(event => {
       if (event.type === "tool_result" && event.detail === "write_file" && event.code === 0) void updateFiles()
     })
     window.addEventListener("focus", updateFiles)
     return () => { controller.abort(); unsubscribe(); window.removeEventListener("focus", updateFiles) }
-  }, [host, workspace, path, revision, refresh])
+  }, [open, host, workspace, path, revision, refresh])
   function mayLeave() {
     return !isDirty(draft) || window.confirm("放弃尚未保存的文件修改？")
   }
@@ -308,9 +313,7 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
       }
     } catch { setError("浏览器未能开始下载，请重试。") }
   }
-  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} onClose={() => {
-    if (!busy && mayLeave()) { drafts.delete(workspace.id); onClose() }
-  }}>
+  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} open={open} onClose={onClose}>
     <div className="sw-panel-body">
       <div className="sw-workspace">
         {project && root ? <label className="sw-field">项目目录<select aria-label="项目目录" value={root.id} disabled={busy}
