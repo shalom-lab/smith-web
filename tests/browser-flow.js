@@ -136,7 +136,7 @@ async function addProvider(name, endpoint, key, checkPresets = false) {
     await until(() => elements('dialog [role="alert"]').some(el => el.innerText.includes("400") && el.innerText.includes("/chat/completions")),
       "A rejected model probe did not explain the failing endpoint")
   } else {
-    selectSetting("对话协议", "responses")
+    selectSetting("此模型的协议", "responses")
     field("仅文本（关闭工具）").click()
     await click("测试文本生成")
     await until(() => contains("「shared-model」已通过文本生成测试"), "Draft text-generation test failed")
@@ -384,7 +384,8 @@ async function main() {
   await click("连接设置")
   expect(button("编辑 Alpha") && button("编辑 Beta"), "Adding a second provider replaced the first")
   await click("编辑 Beta")
-  expect(field("仅文本（关闭工具）").checked && elements('select[aria-label="对话协议"]')[0].value === "responses",
+  expect(field("仅文本（关闭工具）").checked && elements('select[aria-label="此模型的协议"]')[0].value === "responses" &&
+    elements('select[aria-label="对话协议"]')[0].value === "chat-completions",
     "Reopening settings lost the per-model tools flag or protocol")
   await click("返回列表")
   const defaults = elements('select[aria-label="默认模型"]')[0]

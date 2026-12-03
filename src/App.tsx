@@ -127,7 +127,7 @@ export default function App() {
   const demo = !providerId || providerId === "demo"
   const modelLabel = demo ? "Smith Local" : (provider?.name ?? "提供方已移除") + " · " + modelName
   const expectedModel = { providerId: providerId ?? "demo", modelName: modelName ?? "smith-local",
-    ...(provider && { routeKey: routeKey(provider) }) }
+    ...(provider && modelName && { routeKey: routeKey(provider, modelName) }) }
   const status = view.status
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
   const locked = loading || projectClosed || Boolean(live) || waiting || chat.creating || switchingModel || !!view.readError || !!session?.unreadable || !host
@@ -303,7 +303,7 @@ export default function App() {
   function sessionList(rows: SessionMeta[]) {
     return <ul>{rows.map(row => <li key={row.id}><button
       title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
-      onClick={() => choose(row.id)} disabled={chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
+      onClick={() => choose(row.id)} disabled={!host || chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
       {row.unreadable && <small className="chat-unreadable">读取失败</small>}</button>
       <button type="button" className="chat-more" aria-label={"管理对话：" + row.title} title={"管理对话：" + row.title}
         aria-haspopup="dialog" disabled={chat.creating} onPointerDown={rememberCaret}

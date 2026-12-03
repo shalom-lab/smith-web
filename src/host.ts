@@ -8,7 +8,7 @@ import {
 import { demoAdapter } from "./demo-adapter"
 import { WebWorkspaces, type WebWorkspace } from "./workspaces"
 import { ProjectWorkspaces } from "./project-workspaces"
-import { BrowserModelSettings, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
+import { BrowserModelSettings, modelProtocol, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
@@ -27,13 +27,13 @@ function unwrap<T>(result: Result<T>): T {
   return result.data
 }
 
-export const routeKey = (provider: WebProvider) => JSON.stringify([provider.endpoint, provider.protocol])
+export const routeKey = (provider: WebProvider, model: string) => JSON.stringify([provider.endpoint, modelProtocol(provider, model)])
 
 function remoteModel(settings: BrowserModelSettings, provider: WebProvider, modelName: string): ModelBinding {
   return {
     model: { providerId: provider.id, modelName },
-    budget, supportsTools: !provider.textOnlyModels.includes(modelName), routeKey: routeKey(provider),
-    adapter: webAdapter(provider.endpoint, provider.protocol,
+    budget, supportsTools: !provider.textOnlyModels.includes(modelName), routeKey: routeKey(provider, modelName),
+    adapter: webAdapter(provider.endpoint, modelProtocol(provider, modelName),
       async signal => unwrap(await settings.credential(provider.id, provider.endpoint, signal)))
   }
 }

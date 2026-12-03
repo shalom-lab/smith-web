@@ -13,14 +13,21 @@ const channelName = "smith-web-provider-settings"
 
 export interface WebProvider {
   id: string; name: string; endpoint: string; protocol: OpenAIProtocol
+  modelProtocols?: Record<string, OpenAIProtocol>
   models: readonly string[]; textOnlyModels: readonly string[]; hasKey: boolean
 }
 export interface WebSettings { providers: WebProvider[]; defaultModel: ProviderSelection | null }
 export interface WebSettingsInput {
   id?: string; name: string; endpoint: string; protocol?: OpenAIProtocol
+  modelProtocols?: Record<string, OpenAIProtocol>
   models: readonly string[]; textOnlyModels?: readonly string[]; apiKey?: string
 }
-export type ProviderConnectionInput = Pick<WebSettingsInput, "id" | "endpoint" | "apiKey" | "protocol">
+export type ProviderConnectionInput = Pick<WebSettingsInput, "id" | "endpoint" | "apiKey" | "protocol" | "modelProtocols">
+
+export function modelProtocol(provider: ProviderConnectionInput, model: string) {
+  return provider.modelProtocols && Object.hasOwn(provider.modelProtocols, model)
+    ? provider.modelProtocols[model] : provider.protocol
+}
 
 function normalizeEndpoint(input: string): Result<string> {
   try {
@@ -158,7 +165,7 @@ export class BrowserModelSettings {
   }
 
   async test(input: ProviderConnectionInput, modelName: string, signal: AbortSignal): Promise<Result<void>> {
-    const adapter = await this.draftAdapter(input, signal, 60_000)
+    const adapter = await this.draftAdapter({ ...input, protocol: modelProtocol(input, modelName) }, signal, 60_000)
     return adapter.ok ? testModel({ adapter: adapter.data, model: { providerId: input.id ?? "draft", modelName } }, signal) : adapter
   }
 
@@ -168,7 +175,7 @@ export class BrowserModelSettings {
   }
 
   private view(info: ProviderInfo): WebProvider {
-    return { id: info.id, name: info.name, models: info.models, textOnlyModels: info.textOnlyModels, endpoint: info.baseUrl, protocol: info.protocol,
+    return { id: info.id, name: info.name, models: info.models, textOnlyModels: info.textOnlyModels, endpoint: info.baseUrl, protocol: info.protocol, modelProtocols: info.modelProtocols,
       hasKey: Boolean(this.key(info.id, info.baseUrl)) }
   }
 
@@ -236,7 +243,7 @@ export class BrowserModelSettings {
         return tested
       }, this.owner)
       const saved = await writer.saveAfterTest({ id, name, baseUrl: endpoint.data, protocol: input.protocol, models,
-        textOnlyModels: input.textOnlyModels, credentialRef: slot },
+        modelProtocols: input.modelProtocols, textOnlyModels: input.textOnlyModels, credentialRef: slot },
         AbortSignal.timeout(15_000))
       if (!saved.ok) {
         if (oldKey === null) this.storage.removeItem(slot)

@@ -47,6 +47,7 @@ interface ProviderDraft {
   name: string
   endpoint: string
   protocol?: OpenAIProtocol
+  modelProtocols?: Record<string, OpenAIProtocol>
   models: string[]
   textOnlyModels: string[]
   apiKey: string
@@ -72,7 +73,7 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
     setDraft({
       id: provider?.id, preset: preset?.id ?? "custom", name: provider?.name ?? preset?.name ?? "",
       endpoint: provider?.endpoint ?? preset?.baseUrl ?? "", protocol: provider?.protocol ?? preset?.protocol,
-      models: [...(provider?.models ?? [])], textOnlyModels: [...(provider?.textOnlyModels ?? [])], apiKey: "", catalogVersion: 0
+      modelProtocols: provider?.modelProtocols, models: [...(provider?.models ?? [])], textOnlyModels: [...(provider?.textOnlyModels ?? [])], apiKey: "", catalogVersion: 0
     })
     setTarget(""); setConfirm(null); setError(""); setNotice("")
   }
@@ -90,11 +91,11 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
   function choosePreset(id: string) {
     const preset = OPENAI_COMPATIBLE_PRESETS.find(item => item.id === id)
     setDraft(current => current && { ...current, preset: id, name: preset?.name ?? "", endpoint: preset?.baseUrl ?? "",
-      protocol: preset?.protocol, apiKey: "", models: [], textOnlyModels: [], catalogVersion: current.catalogVersion + 1 })
+      protocol: preset?.protocol, apiKey: "", models: [], modelProtocols: undefined, textOnlyModels: [], catalogVersion: current.catalogVersion + 1 })
     setError(""); setNotice(""); setConfirm(null)
   }
   function changeEndpoint(endpoint: string) {
-    setDraft(current => current && { ...current, endpoint, apiKey: "", models: [], textOnlyModels: [], catalogVersion: current.catalogVersion + 1 })
+    setDraft(current => current && { ...current, endpoint, apiKey: "", models: [], modelProtocols: undefined, textOnlyModels: [], catalogVersion: current.catalogVersion + 1 })
     setError(""); setNotice("")
   }
   function changeKey(apiKey: string) {
@@ -141,13 +142,23 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
         <small className="sw-help">密钥保存在此浏览器。获取模型或保存时会请求此服务的模型目录。</small>
         <ProviderModelPicker key={draft.catalogVersion} host={host} connection={draft}
           selected={draft.models} onSelect={models => {
-            setDraft({ ...draft, models, textOnlyModels: draft.textOnlyModels.filter(id => models.includes(id)) })
+            setDraft({ ...draft, models, modelProtocols: Object.fromEntries(Object.entries(draft.modelProtocols ?? {}).filter(([id]) => models.includes(id))), textOnlyModels: draft.textOnlyModels.filter(id => models.includes(id)) })
             setError(""); setNotice("")
           }} disabled={busy} canDiscover={canConnect}/>
         {model && <fieldset className="sw-picker" disabled={busy}><legend>模型选项</legend>
           <label className="sw-field">选择模型<select aria-label="选择模型" value={model}
             onChange={event => { setTarget(event.target.value); setError(""); setNotice("") }}>
             {draft.models.map(id => <option key={id} value={id}>{id}</option>)}</select></label>
+          <label className="sw-field">此模型的协议<select aria-label="此模型的协议" value={Object.hasOwn(draft.modelProtocols ?? {}, model) ? draft.modelProtocols![model] : ""}
+            onChange={event => {
+              const value = OPENAI_PROTOCOLS.find(item => item === event.target.value)
+              const overrides = { ...draft.modelProtocols, ...(value && { [model]: value }) }
+              if (!value) delete overrides[model]
+              setDraft({ ...draft, modelProtocols: overrides })
+              setNotice(""); setError("")
+            }}>
+            <option value="">跟随提供方</option><option value="responses">Responses</option>
+            <option value="chat-completions">Chat Completions</option></select></label>
           <label><input type="checkbox" checked={draft.textOnlyModels.includes(model)} onChange={event =>
             setDraft({ ...draft, textOnlyModels: event.target.checked ? [...draft.textOnlyModels, model] : draft.textOnlyModels.filter(id => id !== model) })}/>
             仅文本（关闭工具）</label>
