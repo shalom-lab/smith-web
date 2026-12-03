@@ -58,6 +58,8 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   expect(dock && dock.getBoundingClientRect().left >= doc().querySelector("main").getBoundingClientRect().right - 1,
     "The desktop files panel did not occupy a separate right column")
   await makeFile(path, saved)
+  await until(() => button("docs")?.getAttribute("aria-expanded") === "true" &&
+    button("旅行笔记.md")?.getAttribute("aria-pressed") === "true", "Saving a nested file left it hidden in the tree")
   const origin = await navigator.storage.getDirectory()
   const privateRoot = await origin.getDirectoryHandle("smith-web-workspaces")
   const copies = []

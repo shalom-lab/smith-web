@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import type { WorkspaceEntry } from "smith-agent-harness"
 import type { WebWorkspace } from "./workspaces"
 import { Icon } from "./Icons"
@@ -10,6 +10,7 @@ interface Props {
   selected: string
   update: number
   busy: boolean
+  actions: ReactNode
   onPick(entry: WorkspaceEntry): void
 }
 
@@ -22,7 +23,7 @@ export function FileTree(props: Props) {
     void workspace.listDirectory(directory, controller.signal).then(result => {
       if (controller.signal.aborted) return
       setError(result.ok ? "" : result.msg)
-      setEntries(result.ok ? result.data : [])
+      setEntries(result.ok ? [...result.data.filter(e => e.kind === "directory"), ...result.data.filter(e => e.kind === "file")] : [])
     })
     return () => controller.abort()
   }, [directory, workspace, update])
@@ -32,11 +33,16 @@ export function FileTree(props: Props) {
   return <ul>{entries.map(entry => {
     const folder = entry.kind === "directory"
     const open = folder && props.expanded.has(entry.path)
+    const selected = props.selected === entry.path
     return <li key={entry.path}>
-      <button type="button" disabled={props.busy} aria-expanded={folder ? open : undefined}
-        aria-pressed={props.selected === entry.path} onClick={() => props.onPick(entry)}>
-        <Icon name={folder ? "folder" : "file"} size={16}/><span>{entry.path.split("/").at(-1)}</span>{folder && <Icon name="chevron" size={14}/>}
-      </button>
+      <div className={"sw-tree-row" + (selected ? " selected" : "")}>
+        <button className="sw-tree-label" title={entry.path} type="button" disabled={props.busy}
+          aria-expanded={folder ? open : undefined} aria-pressed={selected} onClick={() => props.onPick(entry)}>
+          {folder && <Icon name="chevron" size={11}/>}
+          <Icon name={folder ? "folder" : "file"} size={15}/><span>{entry.path.split("/").at(-1)}</span>
+        </button>
+        {selected && props.actions}
+      </div>
       {open && <FileTree {...props} directory={entry.path}/>}
     </li>
   })}</ul>

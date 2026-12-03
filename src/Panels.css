@@ -41,12 +41,6 @@
 .sw-error, .sw-notice { margin: 0; border-radius: 6px; padding: 10px 12px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere }
 .sw-error { color: #743b2e; background: #f7e9e1 }
 .sw-notice { color: #365023; background: #e7f0dd }
-.sw-file-list { max-height: 240px; overflow: auto; border-block: 1px solid #d7dccf }
-.sw-file-list p { margin: 18px 0; text-align: center; font-size: 13px; color: #68735e }
-.sw-file-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 8px; border: 0; border-bottom: 1px solid #e3e6da; background: transparent; color: #35422c; text-align: left }
-.sw-file-list button[aria-pressed=true], .sw-file-list button:hover { background: #e8eddf }
-.sw-file-list button span { flex: 1; overflow-wrap: anywhere; font: 13px/1.6 ui-monospace, Consolas, monospace }
-.sw-file-list button svg:last-child { transform: rotate(-90deg) }
 .sw-file-editor { display: grid; gap: 15px }
 .sw-file-actions { flex-wrap: wrap }
 .sw-workspace { display: grid; gap: 6px; padding-bottom: 16px; border-bottom: 1px solid #d7dccf }
@@ -97,9 +91,36 @@
 .project-root-heading { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .project-root-heading .sw-link { margin-left: auto; }
 .project-root small { color: #626b56; }
+#workspace-files { background: var(--surface) }
+#workspace-files .sw-panel-header { min-height: 46px; padding: 5px 10px; background: var(--paper); border-color: var(--line); gap: 6px }
+#workspace-files .sw-panel-header h2 { font-size: 13px; font-weight: 650 }
+#workspace-files .sw-panel-icon { width: 24px; height: 24px; border-radius: 6px; background: var(--rail); color: var(--lime) }
+#workspace-files .sw-panel-icon svg { width: 15px }
+#workspace-files .sw-panel-close { width: 28px; height: 28px; border: 0; background: transparent; color: var(--muted) }
+#workspace-files .sw-panel-close svg { transform: rotate(-90deg); width: 15px }
+#workspace-files .sw-panel-body { padding: 8px; gap: 12px }
+#workspace-files .sw-workspace { padding: 12px 4px; border-top: 1px solid var(--line); border-bottom: 0 }
+.sw-file-list { min-width: 0; max-height: 60vh; overflow: auto; font: 14px/1.35 var(--body-font) }
+.sw-file-list p { margin: 10px; font-size: 12px; color: var(--muted) }
 .sw-file-list ul { list-style: none; padding: 0; margin: 0 }
-.sw-file-list li > ul { margin-left: 14px; border-left: 1px solid #d7dccf }
-.sw-file-list button[aria-expanded=true] svg:last-child { transform: none }
+.sw-file-list li > ul { margin-inline-start: 11px; padding-inline-start: 6px; border-inline-start: 1px solid var(--line) }
+.sw-tree-row { display: flex; flex-wrap: wrap; align-items: center; min-height: 32px; padding: 0 4px; border-radius: 5px }
+.sw-tree-row:hover { background: var(--paper) }
+.sw-tree-row.selected { background: color-mix(in srgb, var(--lime) 20%, var(--surface)); box-shadow: inset 2px 0 #75954d }
+.sw-tree-label { flex: 1 1 98px; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 0 2px; height: 32px; color: var(--ink); text-align: start; border: 0; background: transparent }
+.sw-tree-label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.sw-tree-label svg { flex: none }
+.sw-tree-label[aria-expanded] > svg:first-child { color: var(--muted); transform: rotate(-90deg) }
+.sw-tree-label[aria-expanded=true] > svg:first-child { transform: none }
+.sw-tree-label:not([aria-expanded]) { padding-inline-start: 18px }
+.sw-tree-label[aria-expanded] > svg:nth-child(2), .sw-tree-tool.tool-folder { color: #52703e }
+.sw-tree-label:not([aria-expanded]) > svg { color: var(--muted) }
+.sw-tree-tools { display: inline-flex; align-items: center; flex-wrap: wrap; margin-inline-start: auto }
+.sw-tree-tool { display: grid; place-items: center; padding: 0; width: 24px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
+.sw-tree-tool:hover, #workspace-files .sw-panel-close:hover { background: var(--line); color: var(--ink) }
+.sw-tree-tool.tool-trash:hover { color: #8b3b28 }
+#workspace-files :is(.sw-tree-label,.sw-tree-tool):focus-visible { outline: 2px solid #4f8123; outline-offset: -2px }
+@media (pointer: coarse) { .sw-tree-tool { width: 28px; height: 32px } }
 .sw-html-preview { width: 100%; min-height: 320px; background: white; border: 1px solid #d7dccf }
 .formatted { min-width: 0; overflow-wrap: anywhere; overflow-x: auto }
 .formatted table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto }

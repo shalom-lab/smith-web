@@ -11,8 +11,8 @@ import "./Panels.css"
 
 interface PanelProps { host: WebHost; onClose: () => void }
 
-export function Drawer({ title, icon, onClose, children, docked = false, open = true, id }: {
-  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string
+export function Drawer({ title, icon, onClose, children, docked = false, open = true, id, actions }: {
+  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string; actions?: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -23,7 +23,7 @@ export function Drawer({ title, icon, onClose, children, docked = false, open = 
     return () => dialog.close()
   }, [docked, open])
   const header = <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>
-    <h2 id={titleId}>{title}</h2><button type="button" className="sw-panel-close" aria-label="关闭面板" onClick={onClose}><Icon name="x"/></button>
+    <h2 id={titleId}>{title}</h2>{actions}<button type="button" className="sw-panel-close" aria-label="关闭面板" onClick={onClose}><Icon name={id === "workspace-files" ? "chevron" : "x"}/></button>
   </header>
   if (docked) return <aside id={id} className="sw-panel sw-file-dock" hidden={!open} tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside>
   return <dialog id={id} ref={ref} className="sw-panel sw-drawer" aria-labelledby={titleId}
@@ -323,19 +323,28 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
     catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setBusy(false) }
   }
-  async function startOperation(op: NonNullable<typeof operation>) {
+  function revealParent(path: string) {
+    const parts = path.split("/").slice(0, -1)
+    if (parts.length) setExpanded(previous => new Set([...previous, ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))]))
+  }
+  async function startOperation(op: NonNullable<typeof operation>, parent = directory) {
     if (busy) return
     const path = selection?.path ?? ""
-    let initial = op === "mkdir" ? (directory ? directory + "/" : "") : path
+    let initial = op === "mkdir" ? (parent ? parent + "/" : "") : path
     if (op === "rename") initial = path.split("/").at(-1)!
     if (op === "copy" && selection) {
-      const siblings = await workspace.listDirectory(parentOf(path), scope.current!.signal)
-      if (!siblings.ok) { setError(siblings.msg); return }
-      const taken = new Set(siblings.data.map(item => item.path))
-      const dot = path.lastIndexOf(".")
-      const split = selection.kind === "file" && dot > path.lastIndexOf("/") + 1 ? dot : path.length
-      let i = 1
-      do { initial = path.slice(0, split) + " (" + i++ + ")" + path.slice(split) } while (taken.has(initial))
+      const signal = scope.current!.signal
+      setBusy(true)
+      try {
+        const siblings = await workspace.listDirectory(parentOf(path), signal)
+        if (signal.aborted) return
+        if (!siblings.ok) { setError(siblings.msg); return }
+        const taken = new Set(siblings.data.map(item => item.path))
+        const dot = path.lastIndexOf(".")
+        const split = selection.kind === "file" && dot > path.lastIndexOf("/") + 1 ? dot : path.length
+        let i = 1
+        do { initial = path.slice(0, split) + " (" + i++ + ")" + path.slice(split) } while (taken.has(initial))
+      } finally { if (!signal.aborted) setBusy(false) }
     }
     setOperation(op); setTarget(initial); setError(""); setNotice("")
   }
@@ -371,10 +380,7 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
         }
         select(action.type === "move" && selection ? { ...selection, path: destination } : null)
       }
-      if (action.type !== "delete") {
-        const parts = destination.split("/").slice(0, -1)
-        setExpanded(prev => new Set([...prev, ...parts.map((_, i) => parts.slice(0, i + 1).join("/"))]))
-      }
+      if (action.type !== "delete") revealParent(destination)
       setOperation(null); setNotice("操作已完成。")
     } finally { setBusy(false); refresh() }
   }
@@ -395,32 +401,33 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
       }
     } catch { setError("浏览器未能开始下载，请重试。") }
   }
-  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} open={open} onClose={onClose}>
+  function newFile(parent: string) {
+    if (!mayLeave()) return
+    setOperation(null); setPreview(false); setNotice(""); setError("")
+    setDraft({ ...blankDraft, path: parent ? parent + "/" : "" })
+    requestAnimationFrame(() => pathField.current?.focus())
+  }
+  function actionButton(label: string, icon: IconName, action: () => void) {
+    return <button type="button" className={"sw-tree-tool tool-" + icon} aria-label={label} title={label}
+      disabled={busy} onClick={action}><Icon name={icon} size={15}/></button>
+  }
+  const tools = !readonly && <div className="sw-tree-tools" role="group" aria-label="工作区操作">
+    {actionButton("导入文本", "clip", () => input.current?.click())}
+    {actionButton("新建文件", "file", () => newFile(""))}
+    {actionButton("新建目录", "folder", () => void startOperation("mkdir", ""))}
+  </div>
+  const rowTools = selection && !readonly && <div className="sw-tree-tools" role="group" aria-label={selection.path + " 的操作"}>
+    {selection.kind === "directory" && <>
+      {actionButton("在此目录新建文件", "file", () => newFile(selection.path))}
+      {actionButton("在此目录新建目录", "folder", () => void startOperation("mkdir", selection.path))}
+    </>}
+    {actionButton("重命名", "pen", () => void startOperation("rename"))}
+    {actionButton("复制", "copy", () => void startOperation("copy"))}
+    {actionButton("移动", "move", () => void startOperation("move"))}
+    {actionButton("删除", "trash", () => void startOperation("delete"))}
+  </div>
+  return <Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} open={open} onClose={onClose} actions={tools}>
     <div className="sw-panel-body">
-      <div className="sw-workspace">
-        {project && root ? <label className="sw-field">项目目录<select aria-label="项目目录" value={root.id} disabled={busy}
-          onChange={event => onSelectRoot(event.target.value)}>{project.roots.map(item => <option key={item.id} value={item.id}>
-            {item.label}{project.roots.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
-            {item.id === project.primaryRootId ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
-          </option>)}</select></label> : <strong>{workspace.name}</strong>}
-        <p>{native ? readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"}</p>
-        <div className="sw-actions">
-          {!project && host.canPickWorkspace && <button type="button" className="sw-secondary" disabled={busy || switching}
-            title="为选中的目录新建对话" onClick={() => void connect(onOpenDirectory)}><Icon name="folder" size={15}/>打开本地文件夹</button>}
-          {native && <button type="button" className="sw-secondary" disabled={busy || switching} onClick={() => void connect(async () => {
-            const result = await workspace.requestAccess()
-            if (!result.ok) throw new Error(result.msg)
-            setNotice("已连接文件夹。"); await refresh()
-          })}>重新连接文件夹</button>}
-          {native && !project && <button type="button" className="text-action" disabled={busy || switching}
-            onClick={onBrowserWorkspace}>返回浏览器工作区</button>}
-        </div>
-      </div>
-      <div className="sw-actions">
-        <button type="button" className="sw-secondary" disabled={busy || readonly} onClick={() => {
-          if (mayLeave()) { setPreview(false); setDraft({ ...blankDraft, path: directory ? directory + "/" : "" }); setNotice(""); setError("") }
-        }}><Icon name="plus" size={16}/>新建文件</button>
-        <button type="button" className="sw-secondary" disabled={busy || readonly} onClick={() => input.current?.click()}><Icon name="clip" size={16}/>导入文本</button>
         <input hidden disabled={readonly} aria-label="选择文本文件" ref={input} type="file" onChange={async event => {
           const file = event.target.files?.[0]
           event.target.value = ""
@@ -434,15 +441,10 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
           } catch { setError("无法读取文件，请选择 UTF-8 文本。") }
           finally { setBusy(false) }
         }}/>
-      </div>
+
       <div className="sw-file-list" aria-label="文件列表">
-        {open && <FileTree workspace={workspace} selected={selection?.path ?? ""} expanded={expanded} update={treeVersion} busy={busy} onPick={choose}/>}
+        {open && <FileTree workspace={workspace} selected={selection?.path ?? ""} expanded={expanded} update={treeVersion} busy={busy} actions={rowTools} onPick={choose}/>}
       </div>
-      {!readonly && <div className="sw-actions sw-file-actions">
-        <button className="sw-secondary" disabled={busy} onClick={() => void startOperation("mkdir")}>新建目录</button>
-        {selection && (["rename", "copy", "move", "delete"] as const).map((op, i) =>
-          <button className="sw-secondary" disabled={busy} key={op} onClick={() => void startOperation(op)}>{["重命名", "复制", "移动", "删除"][i]}</button>)}
-      </div>}
       {operation && <form className="sw-confirm" onSubmit={e => { e.preventDefault(); void perform() }}>
         {operation === "delete" ? <p>确定删除「{selection?.path}」{selection?.kind === "directory" ? "及其全部内容" : ""}？</p>
           : <label className="sw-field">{operation === "rename" ? "新名称" : "目标路径（相对于工作区）"}<input autoFocus required value={target} disabled={busy} onChange={e => setTarget(e.target.value)}/></label>}
@@ -462,6 +464,7 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
           else setError(result.msg)
           await refresh(); return
         }
+        revealParent(draft.path)
         select({ path: draft.path, kind: "file" }); setOperation(null)
         setDraft({ ...draft, revision: result.data.revision, savedText: draft.text })
         setNotice("文件已保存。"); await refresh()
@@ -490,6 +493,25 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
             onClick={() => void openFile(draft.path)}>读取最新版本</button>}
         </div>}
       </form>}
+      <div className="sw-workspace">
+        {project && root ? <label className="sw-field">项目目录<select aria-label="项目目录" value={root.id} disabled={busy}
+          onChange={event => onSelectRoot(event.target.value)}>{project.roots.map(item => <option key={item.id} value={item.id}>
+            {item.label}{project.roots.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
+            {item.id === project.primaryRootId ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+          </option>)}</select></label> : <strong>{workspace.name}</strong>}
+        <p>{native ? readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"}</p>
+        <div className="sw-actions">
+          {!project && host.canPickWorkspace && <button type="button" className="sw-secondary" disabled={busy || switching}
+            title="为选中的目录新建对话" onClick={() => void connect(onOpenDirectory)}><Icon name="folder" size={15}/>打开本地文件夹</button>}
+          {native && <button type="button" className="sw-secondary" disabled={busy || switching} onClick={() => void connect(async () => {
+            const result = await workspace.requestAccess()
+            if (!result.ok) throw new Error(result.msg)
+            setNotice("已连接文件夹。"); await refresh()
+          })}>重新连接文件夹</button>}
+          {native && !project && <button type="button" className="text-action" disabled={busy || switching}
+            onClick={onBrowserWorkspace}>返回浏览器工作区</button>}
+        </div>
+      </div>
       {(error || readError) && <p className="sw-error" role="alert">{error || readError}</p>}
       {notice && !draft?.conflict && <p className="sw-notice" role="status">{notice}</p>}
     </div>

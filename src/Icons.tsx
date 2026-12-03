@@ -1,6 +1,9 @@
 import type { CSSProperties } from "react"
 
 const paths = {
+  copy: "M8 7h12v14H8zM16 7V3H4v14h4",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
+  move: "M3 7V5h6l2 3h10v12H3v-7m-2 0h12m-4-4 4 4-4 4",
   plus: "M12 5v14M5 12h14",
   chat: "M20 14a3 3 0 0 1-3 3H9l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z",
   folder: "M3 7V5a2 2 0 0 1 2-2h4l3 4h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7h17",
