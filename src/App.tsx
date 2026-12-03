@@ -117,7 +117,7 @@ export default function App() {
     ?? project.roots.find(row => row.id === project.primaryRootId))
   const workspaceId = projectId ? undefined : id ? session?.workspaceId : chat.scratchId
   const workspace = host && (!id || (session && !session.unreadable)) && !projectClosed
-    ? project && root ? host.projectWorkspace(project, root.id) : host.workspaceFor(workspaceId) : null
+    ? project && root ? host.projectWorkspace(project, root.id) : workspaceId ? host.workspaceFor(workspaceId) : null : null
   const filesOpen = !!workspace && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel)
   const filesLabel = filesOpen ? "收起工作区" : "展开工作区"
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)

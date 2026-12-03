@@ -27,7 +27,7 @@ export class ProjectWorkspaces {
         readText: (path, signal) => guarded("read", bound => bound.files.readText(path, signal)),
         writeText: (path, text, revision, signal) => guarded("write", bound => bound.files.writeText(path, text, revision, signal))
       },
-      listPaths: signal => guarded("read", bound => bound.listPaths(signal)),
+      manage: action => guarded("write", bound => bound.manage(action)),
       requestAccess: () => project.archived ? Promise.resolve(failure("项目已归档", 403))
         : mount.requestAccess(root.mode === "read-only" ? "read" : "readwrite")
     }

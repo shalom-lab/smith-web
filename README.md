@@ -12,7 +12,7 @@ Smith 的浏览器工作台。打开网页就能在本地演示里制定计划�
 
 ## 项目、对话和文件
 
-- **独立对话**适合临时工作。点侧栏「独立对话」旁的 **＋**，新对话有自己的浏览器草稿空间，虚拟文件保存在 IndexedDB。旧对话仍能打开原先共用的「原浏览器工作区」，或继续访问当时绑定的本地文件夹。
+- **独立对话**适合临时工作。点侧栏「独立对话」旁的 **＋**，新草稿的文件保存在此站点专用的 OPFS 子目录，刷新后可继续使用。清除网站数据会删除这些文件。旧 IndexedDB 工作区文件不会自动导入。Safari 需 26 或更高版本才能保存工作区文件。
 - **项目**适合多段对话围绕同一组文件工作。点「项目」旁的 **＋**，输入项目名。主目录可以选浏览器虚拟目录，也可以选一个本地文件夹。项目内的对话共享文件，各自保有独立的笔记与历史。
 - 在项目旁点 **⋯ → 项目设置**，可更改目录显示名，或通过 **添加本地目录** 把资料设为只读、把协作目录设为可读写。在 **工作区文件 → 项目目录** 切换所浏览的目录。Smith 默认在主目录读写，访问附加目录时会使用该目录自己的 ID。
 - 新增目录或放开写权限后，从下一个任务起可用。收紧权限后，下一次文件操作和之前等待批准的写入都会复查。移除附加目录会解除挂载，目录里的文件仍保留。归档项目后可在 **已归档项目的对话** 中查看历史。
@@ -74,7 +74,7 @@ npm run preview
 | 位置 | 职责 |
 | --- | --- |
 | [vendor/smith](https://github.com/shalom-lab/Smith) | 通过 Git 子模块锁定内核版本，由 npm workspace 解析 `smith-agent-harness`。提供运行循环、Session、EventBus、工具审批、持久化和模型适配器 |
-| [src/host.ts](src/host.ts) · [src/project-workspaces.ts](src/project-workspaces.ts) | 组装浏览器宿主，按稳定 ID 恢复 IndexedDB 虚拟空间或浏览器目录句柄。项目文件面板与 Agent 工具均通过内核 `ProjectManager` 检查读写权限 |
+| [src/host.ts](src/host.ts) · [src/project-workspaces.ts](src/project-workspaces.ts) | 按工作区 ID 装配 OPFS 私有目录、用户授权的本地文件夹。项目文件面板与 Agent 工具均通过内核 `ProjectManager` 检查读写权限 |
 | [src/useChat.ts](src/useChat.ts) | 通过 `smith.open` 启动和恢复执行，订阅 EventBus 驱动增量输出，通过会话管理器切换模型 |
 | [src/App.tsx](src/App.tsx) · [src/Panels.tsx](src/Panels.tsx) | 对话、互动提问、审批、模型设置和文件编辑界面 |
 

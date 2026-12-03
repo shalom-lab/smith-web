@@ -49,7 +49,7 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
     setValue(elements(".sw-file-editor input")[0], path)
     if (text) setValue(editor(), text)
     await click("保存文件")
-    await until(() => button(path) && elements(".sw-file-editor input")[0].disabled, "File was not saved: " + path)
+    await until(() => button("docs") && elements(".sw-file-editor input")[0].disabled, "File was not saved: " + path)
   }
   const path = "docs/旅行笔记.md"
   const saved = "保存于工作区的正文"
@@ -58,6 +58,17 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   expect(dock && dock.getBoundingClientRect().left >= doc().querySelector("main").getBoundingClientRect().right - 1,
     "The desktop files panel did not occupy a separate right column")
   await makeFile(path, saved)
+  const origin = await navigator.storage.getDirectory()
+  const privateRoot = await origin.getDirectoryHandle("smith-web-workspaces")
+  const copies = []
+  for await (const dir of privateRoot.values()) {
+    try {
+      const docs = await dir.getDirectoryHandle("docs")
+      const file = await docs.getFileHandle("旅行笔记.md")
+      copies.push(await (await file.getFile()).text())
+    } catch (error) { if (error.name !== "NotFoundError") throw error }
+  }
+  expect(copies.length === 1 && copies[0] === saved, "Private file was not written to its own OPFS workspace")
   setValue(editor(), edited)
   await click("收起工作区")
   await click("展开工作区")
@@ -82,7 +93,33 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   await makeFile("docs/空白.txt", "")
   await click("下载到本机")
   await reload()
-  await until(() => button(path) && !doc().querySelector("dialog:modal"), "Reload did not restore the desktop files panel")
-  await click(path)
+  await until(() => button("docs") && !doc().querySelector("dialog:modal"), "Reload did not restore the desktop files panel")
+  await click("docs")
+  await click("旅行笔记.md")
+  await click("查看源码")
   await until(() => editor()?.value === saved, "Downloading an edit overwrote the workspace file")
+  const command = async (name, value) => {
+    await click(name)
+    if (value !== undefined) setValue(await until(() => elements("form.sw-confirm input")[0], "Missing target input"), value)
+    await click(name === "删除" ? "确认删除" : "确定")
+    await until(() => !elements("form.sw-confirm").length, "File operation failed: " + name)
+  }
+  await command("复制")
+  await until(() => button("旅行笔记 (1).md"), "Copy lost its extension")
+  await command("新建目录", "archive")
+  setValue(editor(), "未保存")
+  await command("移动", "archive/notes.md")
+  await until(() => button("notes.md") && editor()?.value === "未保存", "Move lost editor contents or tree path")
+  await command("重命名", "renamed.md")
+  await click("保存文件")
+  await click("renamed.md")
+  await until(() => elements(".sw-file-editor .formatted")[0]?.textContent === "未保存", "Rename lost the draft")
+  await command("删除")
+  await until(() => !button("renamed.md"), "Deleted file remained in tree")
+  await makeFile("docs/page.html", "<h1>静态预览</h1><script>window.parent.postMessage('unsafe','*')</script>")
+  await click("page.html")
+  await until(() => {
+    const preview = elements('iframe[title="HTML 预览"]')[0]
+    return preview?.getAttribute("sandbox") === "" && preview.srcdoc.includes("静态预览") && !preview.srcdoc.includes("<script>")
+  }, "HTML preview was missing or active")
 }

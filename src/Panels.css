@@ -97,3 +97,12 @@
 .project-root-heading { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .project-root-heading .sw-link { margin-left: auto; }
 .project-root small { color: #626b56; }
+.sw-file-list ul { list-style: none; padding: 0; margin: 0 }
+.sw-file-list li > ul { margin-left: 14px; border-left: 1px solid #d7dccf }
+.sw-file-list button[aria-expanded=true] svg:last-child { transform: none }
+.sw-html-preview { width: 100%; min-height: 320px; background: white; border: 1px solid #d7dccf }
+.formatted { min-width: 0; overflow-wrap: anywhere; overflow-x: auto }
+.formatted table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto }
+.formatted :is(th,td) { padding: .35em .65em; border: 1px solid #cdd5c9; text-align: start }
+.formatted pre { overflow-x: auto }
+.formatted blockquote { margin-inline: 0; border-inline-start: 3px solid #a3b395; padding-inline-start: 1em }

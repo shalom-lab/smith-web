@@ -41,7 +41,7 @@ function RootEditor({ root, primary, save, detach }: RootEditorProps) {
 
 export function ProjectPanel({ host, project, onChange, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
-  const [primary, setPrimary] = useState("virtual")
+  const [primary, setPrimary] = useState("opfs")
   const [mode, setMode] = useState<ProjectRoot["mode"]>("read-only")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -73,7 +73,7 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
         <label className="sw-field">项目名称<input required autoFocus value={name} placeholder="例如，写作素材"
           onChange={event => setName(event.target.value)}/></label>
         {!project && <label className="sw-field">主目录<select value={primary} onChange={event => setPrimary(event.target.value)}>
-          <option value="virtual">浏览器虚拟目录</option>
+          <option value="opfs">浏览器私有目录</option>
           {host.canPickWorkspace && <option value="directory">本地文件夹</option>}
         </select></label>}
         {(!project || name.trim() !== project.name) && <button type="submit" className="sw-primary" disabled={!name.trim()}>

@@ -6,7 +6,7 @@ import {
   type Grant, type ModelBinding, type ExpectedModel, type Project, type ProjectRootMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
-import { WebWorkspaces, virtualWorkspaceId, type WebWorkspace } from "./workspaces"
+import { WebWorkspaces, type WebWorkspace } from "./workspaces"
 import { ProjectWorkspaces } from "./project-workspaces"
 import { BrowserModelSettings, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
@@ -49,7 +49,7 @@ export async function openWebHost() {
   const events = new EventBus()
   const owner = new BrowserOwnership(databaseName)
   const models = new BrowserModelSettings(localStorage, store, owner, events)
-  const workspaces = new WebWorkspaces(databaseName, store, owner, events)
+  const workspaces = new WebWorkspaces(databaseName, owner, events)
   const projects = new ProjectManager(store, owner, events)
   const projectViews = new ProjectWorkspaces(projects, workspaces)
   const runtimes = new Map<string | WebWorkspace, Smith>()
@@ -88,7 +88,8 @@ export async function openWebHost() {
     }
     function smithFor(location: ChatLocation) {
       const { projectId } = location
-      const key = projectId ?? workspaces.for(location.workspaceId)
+      if (!projectId && !location.workspaceId) throw new Error("尚未选择工作区")
+      const key = projectId ?? workspaces.for(location.workspaceId!)
       const existing = runtimes.get(key)
       if (existing) return existing
       const smith = new Smith(common)
@@ -143,7 +144,7 @@ export async function openWebHost() {
         const assigned = saved && unwrap(await chats.isWorkspaceAssigned(saved))
         return workspaces.leaseScratch(assigned ? undefined : saved)
       },
-      workspaceFor: (id?: string) => workspaces.for(id),
+      workspaceFor: (id: string) => workspaces.for(id),
       projectWorkspace: (project: Project, rootId?: string) => projectViews.for(project, rootId),
       async listProjects() {
         const rows = await projects.list(true)
@@ -162,17 +163,18 @@ export async function openWebHost() {
       async listChats() {
         const rows = await chats.list()
         if (!rows.ok) return rows
-        await workspaces.load(rows.data.map(row => row.workspaceId))
-        for (const row of rows.data) sessionLocations.set(row.id, row.projectId
-          ? { projectId: row.projectId } : { workspaceId: row.workspaceId ?? virtualWorkspaceId })
-        return rows
+        const boundRows = rows.data.map(row => row.projectId || row.workspaceId ? row : { ...row, workspaceId: "opfs-" + row.id })
+        await workspaces.load(boundRows.map(row => row.workspaceId))
+        for (const row of boundRows) sessionLocations.set(row.id, row.projectId
+          ? { projectId: row.projectId } : { workspaceId: row.workspaceId })
+        return success(boundRows)
       },
       async createChat(title?: string, workspaceId?: string, projectId?: string) {
         if (workspaceId && projectId) return failure("请指定项目或独立工作区", 400)
         const location: ChatLocation = projectId ? { projectId } : { workspaceId: workspaceId ?? workspaces.newScratchId() }
         if (location.workspaceId && !workspaces.isBound(location.workspaceId)) return failure("新对话需要一个已连接的工作区", 410)
         const created = await chats.create({ title, ...location, systemPrompt: prompt,
-          ...(location.workspaceId?.startsWith("virtual-") && { privateWorkspace: true }) })
+          ...(location.workspaceId && workspaces.isPrivateDraft(location.workspaceId) && { privateWorkspace: true }) })
         if (created.ok) sessionLocations.set(created.data.id, location)
         return created
       },

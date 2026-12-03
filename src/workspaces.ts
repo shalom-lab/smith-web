@@ -1,7 +1,6 @@
-import { BrowserDirectoryWorkspaceFiles, StorageWorkspaceFiles, emitSafely, failure, success, withWorkspaceEvents,
-  type EventSink, type IStorage, type Result, type SessionOwnership, type WorkspaceEntry, type WorkspaceFiles } from "smith-agent-harness"
-
-export const virtualWorkspaceId = "browser-workspace"
+import { applyFileAction, type FileAction } from "./file-actions"
+import { BrowserDirectoryWorkspaceFiles, emitSafely, failure, success, withWorkspaceEvents,
+  type EventSink, type Result, type SessionOwnership, type WorkspaceEntry, type WorkspaceFiles } from "smith-agent-harness"
 
 type DirectoryHandle = FileSystemDirectoryHandle & {
   requestPermission(options: { mode: "read" | "readwrite" }): Promise<PermissionState>
@@ -12,11 +11,11 @@ type DirectoryStore = { id: string; handle: DirectoryHandle }
 export interface WebWorkspace {
   readonly id: string
   readonly name: string
-  readonly kind: "virtual" | "directory"
+  readonly kind: "opfs" | "directory"
   readonly connected: boolean
   readonly files: WorkspaceFiles
   listDirectory(directory: string, signal: AbortSignal): Promise<Result<WorkspaceEntry[]>>
-  listPaths(signal: AbortSignal): Promise<Result<string[]>>
+  manage(action: FileAction): Promise<Result<void>>
   requestAccess(mode?: "read" | "readwrite"): Promise<Result<void>>
 }
 
@@ -53,7 +52,7 @@ export class WebWorkspaces {
   private releaseScratch?: () => void
   private readonly changes?: BroadcastChannel
 
-  constructor(private readonly dbName: string, private readonly store: IStorage, private readonly owner: SessionOwnership,
+  constructor(private readonly dbName: string, private readonly owner: SessionOwnership,
     private readonly events: EventSink) {
     if (typeof BroadcastChannel === "function") {
       this.changes = new BroadcastChannel(dbName + "-workspace-files")
@@ -71,12 +70,24 @@ export class WebWorkspaces {
     } })
   }
 
-  newScratchId() { return "virtual-" + crypto.randomUUID() }
+  private async manage(root: FileSystemDirectoryHandle, id: string, action: FileAction): Promise<Result<void>> {
+    try {
+      return await this.owner.runExclusive(JSON.stringify(["directory", id]), async () => {
+        try { await applyFileAction(root, action, !id.startsWith("directory-")); return success(undefined) }
+        finally {
+          emitSafely(this.events, { type: "workspace_files_changed", workspaceId: id, detail: "工作区文件已更新" })
+          this.changes?.postMessage(id)
+        }
+      })
+    } catch (error) { return errorResult(error) }
+  }
+
+  newScratchId() { return "opfs-" + crypto.randomUUID() }
 
   /** Duplicated tabs can copy sessionStorage. Keep one live editor for each unclaimed draft. */
   async leaseScratch(saved?: string): Promise<string> {
     this.releaseScratch?.()
-    let id = saved && saved !== virtualWorkspaceId && this.isVirtual(saved) ? saved : this.newScratchId()
+    let id = saved && this.isPrivateDraft(saved) ? saved : this.newScratchId()
     while (!this.closed) {
       const candidate = id
       const available = await new Promise<boolean>((resolve, reject) => {
@@ -91,16 +102,46 @@ export class WebWorkspaces {
     throw new Error("工作区已关闭")
   }
 
-  private isVirtual(id: string) {
-    return id === virtualWorkspaceId || /^virtual-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+  isPrivateDraft(id: string) {
+    return /^opfs-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
   }
 
-  private virtualWorkspace(id: string): WebWorkspace {
-    const files = new StorageWorkspaceFiles(this.store, id, this.owner)
-    return { id, name: id === virtualWorkspaceId ? "原浏览器工作区" : "浏览器工作区", kind: "virtual",
-      connected: true, files: this.observe(files, id),
-      listPaths: signal => files.listPaths(signal), listDirectory: (dir, signal) => files.listDirectory(dir, signal),
-      requestAccess: async () => success(undefined) }
+  private opfsWorkspace(id: string): WebWorkspace {
+    const open = async () => {
+      if (!navigator.storage?.getDirectory) throw new Error("此浏览器无法使用 OPFS 私有工作区")
+      const origin = await navigator.storage.getDirectory()
+      const workspaces = await origin.getDirectoryHandle(this.dbName + "-workspaces", { create: true })
+      const root = await workspaces.getDirectoryHandle(id, { create: true })
+      return { root, files: new BrowserDirectoryWorkspaceFiles(root, id, this.owner) }
+    }
+    let opened: ReturnType<typeof open> | undefined
+    async function use<T>(work: (mount: Awaited<ReturnType<typeof open>>) => Promise<Result<T>>): Promise<Result<T>> {
+      try {
+        opened ??= open().catch(error => { opened = undefined; throw error })
+        return await work(await opened)
+      } catch (error) { return errorResult(error) }
+    }
+    const listDirectory: WebWorkspace["listDirectory"] = (dir, signal) => use(m => m.files.listDirectory(dir, signal))
+    const files = this.observe({
+      listDirectory,
+      readText: (path, signal) => use(m => m.files.readText(path, signal)),
+      writeText: (path, text, revision, signal) => use(async ({ root, files }) => {
+        if (typeof globalThis.FileSystemFileHandle?.prototype.createWritable !== "function")
+          return failure("此浏览器不支持保存工作区文件，请更新浏览器", 501)
+        const result = await files.writeText(path, text, revision, signal)
+        if (result.code !== 422 || revision !== null) return result
+        // The directory driver validated the path and text, but the parent is missing.
+        let dir = root
+        for (const part of path.split("/").slice(0, -1)) {
+          signal.throwIfAborted()
+          dir = await dir.getDirectoryHandle(part, { create: true })
+        }
+        return files.writeText(path, text, revision, signal)
+      })
+    }, id)
+    return { id, name: "浏览器工作区", kind: "opfs", connected: true, files, listDirectory,
+      manage: action => use(m => this.manage(m.root, id, action)),
+      requestAccess: () => use(async () => success(undefined)) }
   }
 
   private database() {
@@ -122,12 +163,12 @@ export class WebWorkspaces {
   private remember({ id, handle }: DirectoryStore): WebWorkspace {
     const existing = this.known.get(id)
     if (existing?.connected) return existing
-    if (!id || this.isVirtual(id) || handle?.kind !== "directory" || typeof handle.getFileHandle !== "function")
+    if (!id.startsWith("directory-") || handle?.kind !== "directory" || typeof handle.getFileHandle !== "function")
       throw new Error("保存的目录句柄无效")
     const files = new BrowserDirectoryWorkspaceFiles(handle, id, this.owner)
     const mount: WebWorkspace = { id, name: handle.name, kind: "directory", connected: true, files: this.observe(files, id),
       listDirectory: (dir, signal) => files.listDirectory(dir, signal),
-      listPaths: async () => failure("请按目录浏览本地文件夹", 400),
+      manage: action => this.manage(handle, id, action),
       async requestAccess(mode = "readwrite") {
         try {
           if (await handle.requestPermission({ mode }) === "granted") return success(undefined)
@@ -139,20 +180,20 @@ export class WebWorkspaces {
   }
 
   isBound(id: string) {
-    return this.isVirtual(id) || this.known.get(id)?.connected === true
+    return !id.startsWith("directory-") || this.known.get(id)?.connected === true
   }
 
-  for(id = virtualWorkspaceId): WebWorkspace {
+  for(id: string): WebWorkspace {
     const existing = this.known.get(id)
     if (existing) return existing
-    if (this.isVirtual(id)) {
-      const workspace = this.virtualWorkspace(id)
+    if (!id.startsWith("directory-")) {
+      const workspace = this.opfsWorkspace(id)
       this.known.set(id, workspace)
       return workspace
     }
     const files = { readText: async () => unavailable(), writeText: async () => unavailable(), listDirectory: async () => unavailable() }
     const disconnected: WebWorkspace = { id, kind: "directory", name: "未连接的本地文件夹", connected: false, files,
-      listDirectory: files.listDirectory, listPaths: async () => unavailable(), requestAccess: async () => unavailable() }
+      listDirectory: files.listDirectory, manage: async () => unavailable(), requestAccess: async () => unavailable() }
     this.known.set(id, disconnected)
     return disconnected
   }

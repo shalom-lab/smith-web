@@ -1,41 +1,14 @@
 import { memo, useState } from "react"
 import type { Answer, Pending, SessionStatus, StoredMessage, ToolCall, Result } from "smith-agent-harness"
+import { Markdown } from "./Preview"
 import { Icon } from "./Icons"
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
-const codeFence = String.fromCharCode(96).repeat(3)
-const inlineMarks = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g
-
-/** Keep model output as React text, including any markup supplied by a tool. */
-function FormattedText({ text }: { text: string }) {
-  function inline(line: string) {
-    return line.split(inlineMarks).map((part, i) => {
-      if (part.startsWith("**") && part.endsWith("**") && part.length > 4) return <strong key={i}>{part.slice(2, -2)}</strong>
-      if (part.startsWith(String.fromCharCode(96)) && part.endsWith(String.fromCharCode(96)) && part.length > 2) return <code key={i}>{part.slice(1, -1)}</code>
-      return part
-    })
-  }
-  return <div className="formatted">{text.split(codeFence).map((block, i) => {
-    if (i % 2) {
-      const nl = block.indexOf("\n")
-      return <pre key={i}><code>{nl >= 0 ? block.slice(nl + 1) : block}</code></pre>
-    }
-    return block.trim().split(/\n\s*\n/).filter(Boolean).map((part, j) => {
-      const lines = part.split("\n")
-      if (lines.every(line => /^\s*[-*] /.test(line))) return <ul key={i+"-"+j}>{lines.map((s,k) => <li key={k}>{inline(s.replace(/^\s*[-*] /,""))}</li>)}</ul>
-      return <div className="prose-block" key={i+"-"+j}>{lines.map((line,k) => {
-        const heading = line.match(/^#{1,6}\s+(.*)/)
-        return heading ? <h3 key={k}>{inline(heading[1])}</h3> : <div key={k}>{inline(line)}</div>
-      })}</div>
-    })
-  })}</div>
-}
-
 export function TextMessage({ user, text, progress }: { user?: boolean; text: string; progress?: string }) {
   return <article className={"message" + (user ? " user-message" : "")}>
     <span className={"msg-avatar" + (user ? " human" : "")}>{user ? <Icon name="user" size={15}/> : <img src={logo} alt=""/>}</span>
     <div className="msg-body"><strong className="msg-by">{user ? "你" : "Smith"}</strong>
-      {user ? <p className="literal">{text}</p> : <FormattedText text={text}/>}
+      {user ? <p className="literal">{text}</p> : <Markdown text={text}/>}
       {progress && <span className="run-progress" role="status"><span className="pulse-dot"/>{progress}</span>}
     </div>
   </article>
