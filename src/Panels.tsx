@@ -1,5 +1,6 @@
 import { FileTree } from "./FileTree"
 import { HtmlPreview, Markdown, previewType } from "./Preview"
+import type { WebWorkspace } from "./workspaces"
 import type { FileAction } from "./file-actions"
 import type { WorkspaceEntry } from "smith-agent-harness"
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
@@ -216,11 +217,10 @@ export interface FileDraft {
   conflict?: "changed" | "missing"
 }
 const blankDraft: FileDraft = { path: "", text: "", savedText: "", revision: null }
-type Workspace = ReturnType<WebHost["workspaceFor"]>
 interface FilesProps extends PanelProps {
   open: boolean
   docked: boolean
-  workspace: Workspace
+  workspace: WebWorkspace
   project?: Project
   mounts: ProjectWorkspace[]
   mount?: ProjectWorkspace
@@ -465,7 +465,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
         if (!result.ok) throw new Error(result.msg)
         setNotice("已连接文件夹。"); refresh()
       })}><Icon name="refresh" size={14}/>{!workspace.connected && "重新连接"}</button>}
-    {native && !project && <button type="button" disabled={busy || switching} aria-label="返回浏览器工作区" title="返回浏览器工作区"
+    {native && !project && <button type="button" disabled={busy || switching} aria-label="返回独立对话" title="返回独立对话"
       onClick={onBrowserWorkspace}><Icon name="browser" size={14}/></button>}
     {fileHidden && draft && isDirty(draft) && actionButton("继续编辑草稿", "pen", () => setFileHidden(false))}
   </div>

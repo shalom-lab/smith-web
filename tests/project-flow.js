@@ -1,6 +1,6 @@
 // Model traffic goes to the local fixture server. The UI, file handles and persisted approvals are real.
 export async function verifyProjects({ frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until }) {
-  const sessionId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
+  const sessionId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   const rootSelect = () => elements('select[aria-label="项目目录"]')[0]
   const editor = () => elements(".sw-file-editor textarea")[0]
   function select(control, value) {
@@ -30,11 +30,12 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
     await until(() => contains(" / " + prompt) && !button("停止生成"), "Missing fixture response: " + prompt)
   }
 
-  // These old records predate optional project and workspace IDs. Reopen them after a full reload.
-  await textReply("legacy browser chat")
-  const legacySession = sessionId()
-  await seedLegacyWorkspace(legacySession)
-  await reload()
+  await textReply("independent browser chat")
+  const sharedSession = sessionId()
+  async function linkedRoot() {
+    const rows = await readCatalog("smith:session-directory")
+    return rows.find(row => row.id === sessionId()).workspaces[0].workspaceId
+  }
   await openWorkspace()
   await until(() => contains("工作区里还没有文件"), "Unbound chat did not open a fresh private workspace")
   await createFile("replacement.md", "saved in OPFS")
@@ -44,26 +45,19 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await click("查看源码")
   await until(() => editor()?.value === "saved in OPFS", "Reopened chat lost its OPFS files")
   await click("新建独立对话")
-  await until(() => !button("管理当前对话") && contains("工作区里还没有文件"), "Fresh independent chat inherited legacy files")
-  await createFile("private.md", "first chat only")
-  const peer = frame.contentWindow.open("/smith-web/", "_blank")
-  expect(peer, "Unable to duplicate the draft tab")
-  try {
-    await until(() => peer.document.querySelector("#workspace-files .sw-file-list")?.textContent.includes("工作区里还没有文件"),
-      "A second live tab inherited unclaimed scratch files")
-  } finally { peer.close() }
-  await reload()
-  await until(() => !button("管理当前对话") && button("private.md"), "Reload failed to restore the original draft workspace")
-  const scratchId = () => frame.contentWindow.sessionStorage.getItem("smith-web-new-chat-workspace")
-  const firstRoot = scratchId()
   await textReply("private chat one")
   const privateId = sessionId()
+  await openWorkspace()
+  await createFile("private.md", "first chat only")
+  const firstRoot = await linkedRoot()
+  await reload()
+  await until(() => button("private.md"), "Reload failed to restore the explicitly linked workspace")
   await click("新建独立对话")
-  await until(() => contains("工作区里还没有文件") && !button("private.md"), "Independent chats shared a scratch directory")
-  const secondRoot = scratchId()
-  await createFile("keep.md", "second workspace")
   await textReply("private chat two")
-  expect(sessionId() !== privateId, "Independent chat reused its predecessor's session")
+  expect(sessionId() !== privateId && !button("private.md"), "Independent chats shared a workspace or session")
+  await openWorkspace()
+  const secondRoot = await linkedRoot()
+  await createFile("keep.md", "second workspace")
   await click("private chat one")
   await click("private.md")
   await click("查看源码")
@@ -104,14 +98,15 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   expect(await parent.getDirectoryHandle(tempId).then(() => false, err => err.name === "NotFoundError"), "OPFS files remained after deletion")
   await click("返回对话")
   // Restore an older session that already points at the owner's workspace.
-  const sharedRoot = scratchId()
+  await textReply("owner of shared files")
+  await openWorkspace()
+  const sharedRoot = await linkedRoot()
   await createFile("retained.md", "used by another session")
-  await textReply("private owner of shared files")
   await editCatalog("smith:session-directory", rows =>
-    rows.map(row => row.id === legacySession ? { ...row, workspaces: [{ id: "shared-notes", workspaceId: sharedRoot, label: "笔记", mode: "read-write" }] } : row))
+    rows.map(row => row.id === sharedSession ? { ...row, workspaces: [{ id: "shared-notes", workspaceId: sharedRoot, label: "笔记", mode: "read-write" }] } : row))
   await deleteCurrent()
   await reload()
-  await click("legacy browser chat")
+  await click("independent browser chat")
   await openWorkspace()
   await click("retained.md")
   await click("查看源码")
@@ -124,13 +119,13 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await until(() => button("手册") && !elements("dialog[open]").length, "Project was not created")
   // Move a background chat without changing the selected conversation or copying its history.
   for (const target of ["手册", "独立对话"]) {
-    await openMenu("legacy browser chat")
+    await openMenu("independent browser chat")
     await click("移动到项目")
     const chooser = await until(() => elements("dialog select")[0], "Missing project choices")
     select(chooser, [...chooser.options].find(option => option.text === target).value)
     await click("确认移动")
     await until(() => !elements("dialog[open]").length &&
-      Boolean(button("legacy browser chat")?.closest(".project-group")) === (target === "手册"), "Sidebar group did not follow membership")
+      Boolean(button("independent browser chat")?.closest(".project-group")) === (target === "手册"), "Sidebar group did not follow membership")
   }
   // Restore the state of a project that already references the private workspace.
   await editCatalog("smith:projects", rows => [...rows, { id: "archived-shared", name: "旧项目", archived: true, version: 1,
@@ -154,13 +149,16 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await click("工作区管理")
   await until(() => elements(".wd-detail").some(el => el.textContent.includes("继承自 手册") &&
     el.textContent.includes("write fixture") && el.textContent.includes("read fixture")), "Inherited sessions were not listed by project")
+  await click("删除工作区")
+  await until(() => contains("这是项目主目录") && !button("确认删除"), "Primary workspace removal was misleading")
+  await click("取消")
   await click("添加关联")
   const target = await until(() => elements('select[aria-label="关联对象"]')[0], "Missing link editor")
-  select(target, "session:" + legacySession)
+  select(target, "session:" + sharedSession)
   await click("关联")
-  await until(() => elements(".wd-detail li").some(el => el.textContent.includes("legacy browser chat") && el.textContent.includes("直接关联")), "Direct session link was not listed")
+  await until(() => elements(".wd-detail li").some(el => el.textContent.includes("independent browser chat") && el.textContent.includes("直接关联")), "Direct session link was not listed")
   await click("解除直接关联")
-  await until(() => !elements(".wd-detail li").some(el => el.textContent.includes("legacy browser chat")), "Unlinked session remained")
+  await until(() => !elements(".wd-detail li").some(el => el.textContent.includes("independent browser chat")), "Unlinked session remained")
   await click("返回对话")
   await openWorkspace()
   await click("hello.txt")
@@ -243,6 +241,12 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await until(() => contains("项目已归档") && !elements("dialog[open]").length, "Archived project history disappeared")
   expect(contains("Project policy denied the stale approval."), "Archiving discarded the active transcript")
   expect(elements('textarea[aria-label="消息"]')[0]?.disabled, "An archived project still accepted new messages")
+  await click("工作区管理")
+  const archivedWorkspace = await until(() => elements(".wd-row").find(row => row.textContent.includes("OPFS") && row.textContent.includes("2 对话")), "Missing archived project workspace")
+  if (archivedWorkspace.getAttribute("aria-expanded") !== "true") archivedWorkspace.click()
+  await click("删除工作区")
+  await until(() => contains("归档或不可用项目") && !button("确认删除"), "Archived project incorrectly offered removal")
+  await click("返回对话")
   frame.contentWindow.showDirectoryPicker = async () => folder
   await click("新建项目")
   setValue(await until(() => elements(".project-form input")[0], "Missing native project name"), "本地主目录")
@@ -275,31 +279,15 @@ async function editCatalog(key, change) {
   } finally { db.close() }
 }
 
-async function seedLegacyWorkspace(id) {
-  const db = await new Promise((resolve, reject) => {
+async function readCatalog(key) {
+  return new Promise((resolve, reject) => {
     const open = indexedDB.open("smith-web")
-    open.onsuccess = () => resolve(open.result)
     open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const get = db.transaction("kv").objectStore("kv").get(key)
+      get.onsuccess = () => { db.close(); resolve(get.result) }
+      get.onerror = () => { db.close(); reject(get.error) }
+    }
   })
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction("kv", "readwrite")
-      tx.oncomplete = resolve
-      tx.onabort = () => reject(tx.error ?? new Error("Legacy fixture migration failed"))
-      const store = tx.objectStore("kv")
-      const key = "smith:session-directory"
-      const read = store.get(key)
-      read.onsuccess = () => {
-        const rows = read.result
-        const row = rows.find(item => item.id === id)
-        if (!row) { tx.abort(); return }
-        row.workspaceId = row.workspaces[0].workspaceId
-        delete row.workspaces
-        delete row.privateWorkspace
-        store.put(rows, key)
-        store.put({ revision: "legacy-version", text: "shared legacy content" },
-          JSON.stringify(["smith:workspace-file:v1", "browser-workspace", "legacy.md"]))
-      }
-    })
-  } finally { db.close() }
 }

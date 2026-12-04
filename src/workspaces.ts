@@ -38,31 +38,29 @@ class BrowserWorkspaceManager extends WorkspaceManager<Binding> {
   }
 
   override delete(id: string) {
-    return this.owner.runExclusive<void>("workspace-binding:" + id, async () =>
-      await navigator.locks.request(JSON.stringify([this.dbName, "draft-workspace", id]), { ifAvailable: true }, async lock => {
-        if (!lock) return failure("工作区正在用于草稿", 409)
-        const unused = await this.checkUnused(id)
-        if (!unused.ok) return unused
-        const record = await this.get(id)
-        if (!record.ok) return record
-        if (!record.data) return failure("工作区不存在", 404)
-        if (record.data.binding === null) {
-          const removed = await this.owner.runExclusive(JSON.stringify(["directory", id]), async () => {
-            try {
-              const origin = await navigator.storage.getDirectory()
-              const parent = await origin.getDirectoryHandle(this.dbName + "-workspaces")
-              await parent.removeEntry(id, { recursive: true })
-            } catch (error) {
-              if (!(error instanceof DOMException && error.name === "NotFoundError")) return errorResult(error)
-            }
-            return success(undefined)
-          })
-          if (!removed.ok) return removed
-        }
-        const result = await super.delete(id)
-        if (result.ok) this.changed(id, null)
-        return result
-      }))
+    return this.owner.runExclusive<void>("workspace-binding:" + id, async () => {
+      const unused = await this.checkUnused(id)
+      if (!unused.ok) return unused
+      const record = await this.get(id)
+      if (!record.ok) return record
+      if (!record.data) return failure("工作区不存在", 404)
+      if (record.data.binding === null) {
+        const removed = await this.owner.runExclusive(JSON.stringify(["directory", id]), async () => {
+          try {
+            const origin = await navigator.storage.getDirectory()
+            const parent = await origin.getDirectoryHandle(this.dbName + "-workspaces")
+            await parent.removeEntry(id, { recursive: true })
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === "NotFoundError")) return errorResult(error)
+          }
+          return success(undefined)
+        })
+        if (!removed.ok) return removed
+      }
+      const result = await super.delete(id)
+      if (result.ok) this.changed(id, null)
+      return result
+    })
   }
 }
 
@@ -73,8 +71,6 @@ export class WebWorkspaces {
   private readonly manager: BrowserWorkspaceManager
   get records(): WorkspaceManager<Binding> { return this.manager }
 
-  private closed = false
-  private releaseScratch?: () => void
   private readonly changes?: BroadcastChannel
 
   constructor(private readonly dbName: string, private readonly owner: SessionOwnership,
@@ -150,40 +146,6 @@ export class WebWorkspaces {
       ({ id, name, kind: binding ? "directory" as const : "opfs" as const }))) : records
   }
 
-  newScratchId() { return "opfs-" + crypto.randomUUID() }
-
-  /** Duplicated tabs can copy sessionStorage. Keep one live editor for each unclaimed draft. */
-  async leaseScratch(saved?: string): Promise<string> {
-    this.releaseScratch?.()
-    let id = saved && this.isScratchId(saved) ? saved : this.newScratchId()
-    while (!this.closed) {
-      const candidate = id
-      const available = await new Promise<boolean>((resolve, reject) => {
-        void navigator.locks.request(JSON.stringify([this.dbName, "draft-workspace", candidate]), { ifAvailable: true }, lock => {
-          if (!lock || this.closed) { resolve(false); return }
-          return new Promise<void>(release => { this.releaseScratch = release; resolve(true) })
-        }).catch(reject)
-      })
-      if (available) {
-        // Check after acquiring the lease so reopening a stale tab cannot revive a deleted workspace.
-        if (candidate === saved) {
-          const current = await this.records.get(candidate)
-          if (!current.ok) throw new Error(current.msg)
-          if (!current.data) { this.releaseScratch?.(); id = this.newScratchId(); continue }
-        }
-        const opened = await this.ensureBrowserWorkspace(candidate)
-        if (!opened.ok) throw new Error(opened.msg)
-        return candidate
-      }
-      id = this.newScratchId()
-    }
-    throw new Error("工作区已关闭")
-  }
-
-  private isScratchId(id: string) {
-    return /^opfs-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
-  }
-
   private async browserRoot(id: string, create: boolean) {
     if (!navigator.storage?.getDirectory) throw new Error("此浏览器无法使用 OPFS 私有工作区")
     const origin = await navigator.storage.getDirectory()
@@ -219,8 +181,6 @@ export class WebWorkspaces {
   }
 
   close() {
-    this.closed = true
-    this.releaseScratch?.()
     this.changes?.close()
     this.database.close()
     this.workspaces.clear()
@@ -251,22 +211,14 @@ export class WebWorkspaces {
     return mount
   }
 
-  for(id: string): WebWorkspace {
-    const existing = this.workspaces.get(id)
-    if (existing) return existing
-    const native = id.startsWith("directory-")
-    const files = { readText: async () => unavailable(), writeText: async () => unavailable(), listDirectory: async () => unavailable() }
-    const disconnected: WebWorkspace = { id, kind: native ? "directory" : "opfs", name: native ? "未连接的本地文件夹" : "浏览器工作区不可用", connected: false, files,
-      manage: async () => unavailable(), requestAccess: async () => unavailable() }
-    this.workspaces.set(id, disconnected)
-    return disconnected
+  async open(id: string): Promise<Result<WebWorkspace>> {
+    const cached = this.workspaces.get(id)
+    return cached?.connected ? success(cached) : this.openDirectory(id)
   }
 
   filesFor(id: string): WebWorkspace["files"] {
     const use = async <T>(run: (ws: WebWorkspace) => Promise<Result<T>>) => {
-      const cached = this.workspaces.get(id)
-      if (cached?.connected) return run(cached)
-      const result = await this.openDirectory(id)
+      const result = await this.open(id)
       return result.ok ? run(result.data) : result
     }
     return {
@@ -276,23 +228,16 @@ export class WebWorkspaces {
     }
   }
 
-  /** Reopen a known session/project binding. Older OPFS workspaces predate the registry. */
-  async ensureBrowserWorkspace(id: string, create = true, name = "浏览器工作区"): Promise<Result<WebWorkspace>> {
-    const result = await this.openDirectory(id)
-    if (result.ok || result.code !== 404 || id.startsWith("directory-")) return result
-    try { await this.browserRoot(id, create) } catch (error) { return errorResult(error) }
-    const registered = await this.records.add({ id, name, binding: null })
-    if (!registered.ok && registered.code !== 409) return registered
-    return this.openDirectory(id)
-  }
-
-  async load(ids: readonly (string | undefined)[], legacySessionRoots?: ReadonlySet<string>) {
-    const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.workspaces.get(id)?.connected)
-    await Promise.all(missing.map(async id => {
-      // Only callers restoring durable session/project references may adopt a pre-registry OPFS directory.
-      await this.owner.runExclusive("workspace-binding:" + id,
-        () => this.ensureBrowserWorkspace(id, legacySessionRoots?.has(id) === true))
-    }))
+  async create(name = "浏览器工作区"): Promise<Result<WebWorkspace>> {
+    const id = "opfs-" + crypto.randomUUID()
+    try {
+      const root = await this.browserRoot(id, true)
+      const registered = await this.records.add({ id, name, binding: null })
+      if (!registered.ok) return registered
+      const workspace = this.opfsWorkspace(id, name, root)
+      this.workspaces.set(id, workspace)
+      return success(workspace)
+    } catch (error) { return errorResult(error) }
   }
 
   async pick(mode: "read" | "readwrite" = "readwrite"): Promise<Result<WebWorkspace | null>> {

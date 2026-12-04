@@ -16,6 +16,7 @@ export async function verifySidebar({ frame, doc, button, click, reload, expect,
     "The collapsed navigation still occupied the conversation width")
   await reload()
   await until(() => button("展开左侧栏")?.getAttribute("aria-expanded") === "false", "Reload lost the collapsed sidebar")
+  await until(() => doc().querySelector("aside#workspace-files")?.getBoundingClientRect().width > 100, "Workspace did not finish opening")
   const conversationWidth = doc().querySelector("main").getBoundingClientRect().width
   await click("收起工作区")
   await until(() => doc().querySelector("main").getBoundingClientRect().width > conversationWidth + 100 &&

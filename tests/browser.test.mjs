@@ -190,7 +190,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
       if (path === "/runner") {
         res.setHeader("Content-Type", "text/html; charset=utf-8")
         res.end('<!doctype html><meta charset=utf-8><style>*{box-sizing:border-box}body{margin:0}iframe{width:100vw;height:100vh;display:block;border:0}</style>' +
-          '<iframe src="/smith-web/"></iframe><script type="module" src="/browser-flow.js"></script>')
+          '<iframe></iframe><script type="module" src="/browser-flow.js"></script>')
       } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js", "/workspace-flow.js", "/project-flow.js"].includes(path)) {
         res.setHeader("Content-Type", "text/javascript; charset=utf-8")
         res.end(await readFile(new URL("." + path, import.meta.url)))
@@ -220,6 +220,12 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         // Inject the permission fixture before the bundle reopens the real IndexedDB handles.
         if (file === "index.html") {
           const fixture = `<script>
+            if (sessionStorage.getItem("test-no-opfs")) {
+              navigator.storage.getDirectory = () => {
+                window.opfsCalls = (window.opfsCalls || 0) + 1
+                return Promise.reject(new Error("OPFS unavailable"))
+              }
+            }
             if (sessionStorage.getItem("test-directory-permission") === "prompt") {
               const proto = FileSystemHandle.prototype;
               const query = proto.queryPermission, request = proto.requestPermission;

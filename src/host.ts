@@ -3,16 +3,15 @@ import {
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
-  type WorkspaceMount, type ToolScope, type Grant, type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
+  type Grant, type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
 import { WebWorkspaces, type WebWorkspace } from "./workspaces"
-import { ProjectWorkspaces } from "./project-workspaces"
 import { BrowserModelSettings, modelProtocol, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
-const selectedKey = "smith-web-selected-session"
+const selectedKey = "smith-web-selected-session-v2"
 const databaseName = "smith-web"
 const encoder = new TextEncoder()
 // Conservative UTF-8 byte budget for compatible endpoints with different tokenizers.
@@ -44,7 +43,23 @@ const demoBinding: ModelBinding = {
 export async function openWebHost() {
   if (!globalThis.navigator?.locks)
     throw new Error("当前环境无法锁定持久会话，请通过 HTTPS 或 localhost 打开工作区，并使用支持 Web Locks 的浏览器。")
-  const store = unwrap(await IndexedDBStorage.open({ name: databaseName }))
+  const store = unwrap(await IndexedDBStorage.open({
+    name: databaseName, version: 2,
+    upgrade(records, oldVersion) {
+      if (oldVersion !== 1) return
+      records.delete("smith:session-directory")
+      for (const prefix of ["smith:session:", "smith:session-activity:", "smith:inbox:", "smith:logs:v1:",
+        '["smith:history",', '["smith:history-staging",', '["smith:plan",', '["smith:plan-index",', '["smith:notes:v1",']) {
+        const upper = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)
+        records.delete(IDBKeyRange.bound(prefix, upper, false, true))
+      }
+    }
+  }))
+  try {
+    localStorage.removeItem("smith-web-selected-session")
+    for (const key of ["smith-web-selected-session", "smith-web-new-chat-workspace", "smith-web-tab-drafts-v1", "smith-web-draft-project"])
+      sessionStorage.removeItem(key)
+  } catch { /* Tab storage is optional. */ }
   const events = new EventBus()
   const owner = new BrowserOwnership(databaseName)
   const models = new BrowserModelSettings(localStorage, store, owner, events)
@@ -60,7 +75,6 @@ export async function openWebHost() {
     const project = all.data.find(p => p.workspaces.some(m => m.workspaceId === id))
     return project ? failure("工作区仍被项目「" + project.name + "」使用", 409) : success(undefined)
   })
-  const projectViews = new ProjectWorkspaces(workspaces)
   const runtimes = new Map<string, Smith>()
   const logs = new StoredLogs(store, owner)
   const detachLogger = attachLogger(events, new DiagnosticLogger(logs))
@@ -125,7 +139,7 @@ export async function openWebHost() {
     return {
       smith: { events, sessions }, chats, notes, plans, presets, projects, workspaces: workspaces.records,
       listWorkspaceRecords: () => workspaces.listRecords(),
-      createWorkspace: (name: string) => name.trim() ? workspaces.ensureBrowserWorkspace(workspaces.newScratchId(), true, name.trim())
+      createWorkspace: (name: string) => name.trim() ? workspaces.create(name.trim())
         : Promise.resolve(failure("请输入工作区名称", 400)),
       linkWorkspace: (workspaceId: string, target: "project" | "session", targetId: string, mode: ProjectWorkspaceMode) =>
         workspaces.withConnected(workspaceId, async ws => {
@@ -135,21 +149,11 @@ export async function openWebHost() {
         }),
       canPickWorkspace: workspaces.canPick,
       pickWorkspace: (mode?: "read" | "readwrite") => workspaces.pick(mode),
-      async restoreScratchId(saved?: string) {
-        const assigned = saved && unwrap(await directory.read()).some(row => row.workspaces.some(m => m.workspaceId === saved))
-        return workspaces.leaseScratch(assigned ? undefined : saved)
-      },
-      workspaceFor: (id: string) => workspaces.for(id),
-      projectWorkspace: (project: Project, mountId?: string) => projectViews.for({ id: project.id, version: project.version }, project.workspaces.find(m => m.id === mountId) ?? project.workspaces[0], projects),
-      sessionWorkspace: (scope: ToolScope, mount: WorkspaceMount) => projectViews.for(scope, mount, chats.workspaces),
-      async listProjects() {
-        const rows = await projects.list(true)
-        if (rows.ok) await workspaces.load(rows.data.flatMap(p => p.archived ? [] : p.workspaces.map(r => r.workspaceId)))
-        return rows
-      },
+      openWorkspace: (id: string) => workspaces.open(id),
+      listProjects: () => projects.list(true),
       async createProject(name: string, primary?: WebWorkspace) {
         if (!primary) {
-          const opened = await workspaces.ensureBrowserWorkspace(workspaces.newScratchId())
+          const opened = await workspaces.create()
           if (!opened.ok) return opened
           primary = opened.data
         }
@@ -159,11 +163,7 @@ export async function openWebHost() {
         return workspaces.withConnected(workspace.id, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))
       },
       listTools: (id?: string | null) => open(id ?? "draft-preview", false).listTools(),
-      async listChats() {
-        const rows = await chats.list()
-        if (rows.ok) await workspaces.load(rows.data.flatMap(row => row.workspaces.map(m => m.workspaceId)))
-        return rows
-      },
+      listChats: () => chats.list(),
       async createChat(title?: string, workspaceId?: string, projectId?: string) {
         if (!workspaceId) return chats.create({ title, projectId, systemPrompt: prompt })
         return workspaces.withConnected(workspaceId, ws => chats.create({ title, projectId, systemPrompt: prompt,

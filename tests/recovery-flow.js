@@ -48,7 +48,7 @@ export async function verifyRecovery({ frame, until, click, button, elements, co
   await click("切换模型")
   await click("本地演示 · Smith Local")
   await until(() => button("管理当前对话") && !elements(".model-pop").length, "No empty chat was created")
-  const id = frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
+  const id = frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   expect(id, "New conversation lacks a managed session ID")
   const fixture = "恢复记录测试"
   await click("管理当前对话")

@@ -31,8 +31,9 @@ async function click(text) {
 }
 
 async function openWorkspace() {
-  const toggle = await until(() => button("展开工作区") || button("收起工作区"), "Workspace toggle unavailable")
-  if (toggle.getAttribute("aria-expanded") === "false") await click("展开工作区")
+  const toggle = await until(() => button("展开工作区") || button("收起工作区") || button("添加浏览器工作区"), "Workspace toggle unavailable")
+  if (name(toggle) === "添加浏览器工作区") await click("添加浏览器工作区")
+  else if (toggle.getAttribute("aria-expanded") === "false") await click("展开工作区")
   await until(() => elements("#workspace-files")[0], "Workspace panel did not open")
 }
 
@@ -185,7 +186,7 @@ async function checkPeerAndDrafts() {
     await reload()
     await until(() => contains("generation fails after acceptance") && composer()?.value === "",
       "Reload restored a draft after its user message was recorded")
-    frame.contentWindow.sessionStorage.setItem("smith-web-tab-drafts-v1", "{invalid JSON")
+    frame.contentWindow.sessionStorage.setItem("smith-web-tab-drafts-v2", "{invalid JSON")
     await reload()
     await until(() => button("管理当前对话")?.innerText.includes("stream fixture") && composer() && !composer().disabled,
       "A corrupt draft prevented the session from loading")
@@ -270,7 +271,7 @@ async function checkIsolatedReadFailure() {
   await click("切换模型")
   await click("本地演示 · Smith Local")
   await until(() => button("管理当前对话") && !elements(".model-pop").length, "Missing disposable conversation")
-  const id = frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
+  const id = frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   const fixture = "Unreadable fixture"
   await click("管理当前对话")
   setValue(field("对话名称"), fixture)
@@ -324,6 +325,69 @@ async function checkIsolatedReadFailure() {
 }
 
 async function main() {
+  const disk = await (await navigator.storage.getDirectory()).getDirectoryHandle("smith-web-workspaces", { create: true })
+  const preserved = await disk.getDirectoryHandle("opfs-retained", { create: true })
+  const file = await preserved.getFileHandle("retained.txt", { create: true })
+  const writer = await file.createWritable()
+  await writer.write("project files survive")
+  await writer.close()
+  const archived = { id: "retained-project", name: "已保存项目", archived: true, version: 1,
+    workspaces: [{ id: "main", workspaceId: preserved.name, label: "资料", mode: "read-write", attachedAt: 1, writeGrantedAt: 1 }] }
+  const oldKeys = ["smith:session-directory", "smith:session:old", "smith:session-activity:orphan", "smith:inbox:old",
+    '["smith:history","old","gen",1]', '["smith:history-staging","old"]', '["smith:notes:v1","old","index"]',
+    '["smith:plan","old","t"]', '["smith:plan-index","old"]', "smith:logs:v1:page:0"]
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open("smith-web", 1)
+    open.onupgradeneeded = () => {
+      const kv = open.result.createObjectStore("kv")
+      for (const key of oldKeys) kv.put("old payload", key)
+      kv.put([archived], "smith:projects")
+      kv.put("keep", "smith:config:test")
+    }
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => { open.result.close(); resolve() }
+  })
+  sessionStorage.setItem("test-no-opfs", "true")
+  sessionStorage.setItem("smith-web-tab-drafts-v1", JSON.stringify({ new: { text: "old draft" } }))
+  frame.src = "/smith-web/"
+  await until(() => button("连接设置"), "Failed to upgrade the old database")
+  expect(!elements('textarea[aria-label="消息"]')[0].value && !sessionStorage.getItem("smith-web-tab-drafts-v1"), "Old draft survived")
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open("smith-web")
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const get = db.transaction("kv").objectStore("kv").getAllKeys()
+      get.onsuccess = () => {
+        db.close()
+        if (oldKeys.some(key => get.result.includes(key)) || !["smith:projects", "smith:config:test"].every(key => get.result.includes(key)))
+          reject(new Error("Upgrade cleared the wrong records"))
+        else resolve()
+      }
+    }
+  })
+  expect(await (await file.getFile()).text() === "project files survive", "Database upgrade removed workspace files")
+  await send("纯聊天")
+  await until(() => contains("本地演示可以实际调用") && !button("停止生成"), "First turn required OPFS")
+  expect(!frame.contentWindow.opfsCalls, "Sending the first turn touched OPFS")
+  await reload()
+  await until(() => contains("本地演示可以实际调用") && button("添加浏览器工作区"), "Reload cleared a new conversation")
+  expect(!frame.contentWindow.opfsCalls, "Opening the pure chat touched OPFS")
+  sessionStorage.removeItem("test-no-opfs")
+  await reload()
+  await click("添加浏览器工作区")
+  await until(() => contains("工作区里还没有文件"), "Adding a workspace did not open the tree")
+  await click("收起工作区")
+  sessionStorage.setItem("test-no-opfs", "true")
+  await reload()
+  await until(() => button("展开工作区"), "Linked chat did not reopen")
+  expect(!frame.contentWindow.opfsCalls, "Listing linked sessions opened a collapsed workspace")
+  await click("展开工作区")
+  await until(() => button("重试打开") && contains("OPFS unavailable"), "File-open failure lost its cause or retry action")
+  delete frame.contentWindow.navigator.storage.getDirectory
+  sessionStorage.removeItem("test-no-opfs")
+  await click("重试打开")
+  await until(() => contains("工作区里还没有文件"), "Recovering OPFS required a reload")
   const api = await (await fetch("/api-origin")).text()
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
@@ -397,6 +461,7 @@ async function main() {
   await click("立即发送")
   await until(() => contains("alpha / shared-model / revised follow-up") && !button("停止生成"), "Queued steer did not interrupt the active model")
   expect(countLabel().split(" ")[0] === turnsBeforeSteer && !elements(".input-queue").length, "Steering opened another turn")
+  await openWorkspace()
   await send("write fixture")
   await until(() => contains("hello.txt") && contains("Hello from Smith"), "File approval preview was not shown")
   await reload()

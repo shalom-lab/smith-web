@@ -9,6 +9,8 @@ import { ChatSettings } from "./ChatSettings"
 import { ContextMeter } from "./ContextMeter"
 import { ToolCatalog } from "./ToolCatalog"
 import { useTabDrafts } from "./drafts"
+import { scopedWorkspace } from "./project-workspaces"
+import type { WebWorkspace } from "./workspaces"
 import { routeKey } from "./host"
 import { ProjectPanel } from "./ProjectPanel"
 import type { ToolScope } from "smith-agent-harness/interfaces"
@@ -17,13 +19,13 @@ import { countConversationProgress, type Project, type SessionMeta, type Session
 const WorkspacePage = lazy(() => import("./WorkspacePanel"))
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
-const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
+const starters: { icon: IconName; title: string; description: string; prompt: string; needsWorkspace?: boolean }[] = [
   { icon: "list", title: "制定计划", description: "把任务拆成可执行的步骤", prompt: "请为我的工作区制定一个三步计划。" },
   { icon: "chat", title: "交互提问", description: "让 Smith 先向你提问", prompt: "提问" },
-  { icon: "pen", title: "创建文件", description: "在工作区写下第一份草稿", prompt: "写入 草稿.md\n# 我的第一份草稿\n" },
+  { icon: "pen", title: "创建文件", needsWorkspace: true, description: "在工作区写下第一份草稿", prompt: "写入 草稿.md\n# 我的第一份草稿\n" },
 ]
 
-function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boolean }) {
+function Welcome({ onPick, demo }: { onPick: (text: string, needsWorkspace?: boolean) => void; demo: boolean }) {
   return <div className="welcome">
     <section className="hero" aria-labelledby="welcome-title">
       <div className="hero-info">
@@ -36,7 +38,7 @@ function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boole
       </div>
     </section>
     <section className="starters" aria-labelledby="starter-title"><h2 id="starter-title">从一个任务开始</h2>
-      <div className="starter-grid">{starters.map(item => <button className="starter" key={item.title} onClick={() => onPick(item.prompt)}>
+      <div className="starter-grid">{starters.map(item => <button className="starter" key={item.title} onClick={() => onPick(item.prompt, item.needsWorkspace)}>
         <span className="starter-icon"><Icon name={item.icon} size={19}/></span>
         <strong>{item.title}</strong><span className="starter-detail">{item.description}</span>
         <span className="starter-arrow"><Icon name="diagonal" size={14}/></span>
@@ -152,13 +154,29 @@ export default function App() {
   const mounts = id ? current?.mounts ?? [] : project?.workspaces ?? []
   const scopeId = id ?? projectId
   const mount = mounts.find(m => m.id === (mountChoice?.scopeId === scopeId ? mountChoice?.mountId : undefined)) ?? mounts[0]
-  const workspaceId = mount?.workspaceId ?? (!id && !projectId ? chat.scratchId : undefined)
-  const workspace = host && !projectClosed && !session?.unreadable
-    ? current && mount ? host.sessionWorkspace(current.scope, mount)
-      : !id && project && mount ? host.projectWorkspace(project, mount.id)
-      : !id && workspaceId ? host.workspaceFor(workspaceId) : null : null
-  const filesOpen = !!workspace && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel)
-  const filesLabel = filesOpen ? "收起工作区" : "展开工作区"
+  const workspaceId = mount?.workspaceId
+  const filesOpen = Boolean(workspaceId && !projectClosed && !session?.unreadable && !workspacePage && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel))
+  const [physical, setPhysical] = useState<WebWorkspace>()
+  const [openError, setOpenError] = useState("")
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    if (!host || !workspaceId || !filesOpen) return
+    let active = true
+    setOpenError("")
+    void host.openWorkspace(workspaceId).then(result => {
+      if (!active) return
+      if (result.ok) setPhysical(result.data)
+      else { setPhysical(undefined); setOpenError(result.msg) }
+    })
+    return () => { active = false }
+  }, [host, workspaceId, filesOpen, retry])
+  const workspace = useMemo(() => {
+    if (!host || !physical || physical.id !== workspaceId || !mount || projectClosed || session?.unreadable) return
+    if (current) return scopedWorkspace(current.scope, mount, physical, host.chats.workspaces)
+    if (!id && project) return scopedWorkspace({ id: project.id, version: project.version }, mount, physical, host.projects)
+  }, [host, physical, workspaceId, mount, projectClosed, session?.unreadable, current, id, project])
+  const canAddWorkspace = Boolean(host && !loading && !chat.creating && !projectId && (!id || current) && !session?.unreadable)
+  const filesLabel = workspaceId ? filesOpen ? "收起工作区" : "展开工作区" : "添加浏览器工作区"
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
   const providerId = session?.providerId ?? settings?.defaultModel?.providerId
   const modelName = session?.modelName ?? settings?.defaultModel?.modelName
@@ -194,7 +212,7 @@ export default function App() {
   function newChat() {
     if (workspacePage) showWorkspacePage(false)
     if (projectId) { choose(null, projectClosed ? undefined : projectId); return }
-    if (workspace?.kind !== "directory") { choose(null); return }
+    if (!workspaceId?.startsWith("directory-")) { choose(null); return }
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
@@ -219,6 +237,20 @@ export default function App() {
       if (open) requestAnimationFrame(() => document.getElementById("workspace-files")?.focus())
     } else setMobileFilesOpen(open)
     if (!open) requestAnimationFrame(() => fileTrigger.current?.focus())
+  }
+  async function addFiles(text?: string) {
+    try {
+      const target = await chat.addBrowserWorkspace()
+      if (!target) return
+      if (!id || text) setDrafts(all => {
+        const next = { ...all }
+        if (!id) delete next[draftKey]
+        const value = text ? { text } : all[draftKey]
+        if (value) next[target] = value
+        return next
+      })
+      showFiles(true)
+    } catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
   }
   function manage(target: string, trigger: HTMLElement, point?: MenuPoint) {
     setMenuPoint(point)
@@ -398,7 +430,7 @@ export default function App() {
         <button className={"nav-item" + (workspacePage ? " selected" : "")} aria-current={workspacePage ? "page" : undefined} disabled={!host} onClick={() => showWorkspacePage(true)}><Icon name="folder"/>工作区管理</button>
         <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
-          <span><strong>{project?.name ?? workspace?.name ?? "工作区"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspace?.kind === "directory" ? "本地文件夹" : "浏览器存储"}</small></span></div>
+          <span><strong>{project?.name ?? mount?.label ?? "独立对话"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspaceId?.startsWith("directory-") ? "本地文件夹" : workspaceId ? "浏览器存储" : "未关联工作区"}</small></span></div>
       </div>
     </aside>
     <main className="main-pane" inert={drawerOpen}><header className="workspace-header">
@@ -409,19 +441,19 @@ export default function App() {
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</>}</div>
       {workspacePage ? <button className="tools-trigger" onClick={() => showWorkspacePage(false)}>返回对话</button> : <div className="header-actions">
         <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
-        <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={!workspace}
-          aria-label={filesLabel} title={filesLabel} aria-expanded={filesOpen} aria-controls={workspace ? "workspace-files" : undefined}
+        <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={workspaceId ? !host || projectClosed : !canAddWorkspace}
+          aria-label={filesLabel} title={workspaceId ? filesLabel : "创建浏览器工作区并关联当前对话"} aria-expanded={filesOpen} aria-controls={workspaceId ? "workspace-files" : undefined}
           aria-haspopup={wideFiles ? undefined : "dialog"}
-          onClick={() => showFiles(!filesOpen)}><Icon name="panelRight"/></button>
+          onClick={() => workspaceId ? showFiles(!filesOpen) : void addFiles()}><Icon name="panelRight"/></button>
       </div>}
     </header>
     {workspacePage ? host && <Suspense fallback={<p className="loading" role="status">正在读取…</p>}><WorkspacePage host={host} sessions={chat.sessions} projects={chat.projects} selected={mount?.workspaceId ?? workspaceId}
       openProject={manageProject} openSession={choose}/></Suspense> : <><div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
-        {loading && !live && <p className="loading" role="status">正在加载工作区…</p>}
+        {loading && !live && <p className="loading" role="status">正在读取对话…</p>}
         {projectClosed && <p className="notice">{project?.archived ? "项目已归档，可在此查看对话历史。" : "此项目当前不可用，已保留对话历史。"}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
-        {welcome && <Welcome demo={demo} onPick={text => { setDraft(text); input.current?.focus() }}/>}
+        {welcome && <Welcome demo={demo} onPick={(text, needsWorkspace) => { if (needsWorkspace && !workspaceId && canAddWorkspace) void addFiles(text); else setDraft(text); input.current?.focus() }}/>}
         {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
         <History messages={view.history}/>
@@ -498,6 +530,8 @@ export default function App() {
         await chat.projectChanged()
         if (created) choose(null, created.id)
       }}/>}
+    {filesOpen && !workspace && openError && <aside className="sw-panel"><p role="alert">{openError}</p>
+      <button className="secondary" onClick={() => setRetry(n => n + 1)}>重试打开</button></aside>}
     {!workspacePage && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
       drafts={fileDrafts.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
       project={project} mounts={mounts} mount={mount} onSelectMount={mountId => { if (scopeId) setMountChoice({ scopeId, mountId }) }}

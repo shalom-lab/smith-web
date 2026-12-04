@@ -72,6 +72,11 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
   const links = usage.get(id ?? "") ?? empty
   const used = Boolean(links.projects.length || links.sessions.length)
   const activeProjects = useMemo(() => new Set(projects.filter(p => !p.archived).map(p => p.id)), [projects])
+  const blocked = links.projects.some(({ project }) => project.archived) ||
+    links.sessions.some(({ session }) => session.projectId && !activeProjects.has(session.projectId))
+    ? "归档或不可用项目仍保留关联，无法移除此工作区。"
+    : links.projects.some(({ project, mount }) => project.workspaces[0]?.id === mount.id)
+      ? "这是项目主目录，无法解除关联。" : "请先解除下方关联。"
   const linkedProjects = new Set(links.projects.map(r => r.project.id))
   const linkedSessions = new Set(links.sessions.map(r => r.session.id))
   function saveName(event: FormEvent) {
@@ -139,7 +144,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
               <button type="button" className="secondary" onClick={() => setAction(undefined)}>取消</button>
             </form>}
             {action === "delete" && <div className="wd-confirm" role="group" aria-label={remove}>
-              <span>{used ? "请先解除下方关联。" : local ? "断开连接？磁盘文件会保留。" : "永久删除此工作区及全部文件？"}</span>
+              <span>{used ? blocked : local ? "断开连接？磁盘文件会保留。" : "永久删除此工作区及全部文件？"}</span>
               {!used && <button className="danger" onClick={() => void run(async () => {
                 unwrap(await host.workspaces.delete(item.id)); select()
               })}>{local ? "确认断开" : "确认删除"}</button>}
@@ -148,10 +153,10 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
             {!used && <p className="wd-empty">暂无关联</p>}
             {refs.projects.length > 0 && <><h2>关联项目</h2><ul>{refs.projects.map(({ project, mount }) =>
               <li key={project.id}><button className="wd-link" disabled={project.archived} onClick={() => openProject(project.id)} title={project.name}>{project.name}</button>
-                <small>{project.archived ? "已归档 · " : ""}{modeName(mount)}</small></li>)}</ul></>}
+                <small>{project.archived ? "已归档" : modeName(mount)}{mount.id === project.workspaces[0]?.id && " · 主目录"}</small></li>)}</ul></>}
             {refs.sessions.length > 0 && <><h2>使用中的对话</h2><ul>{refs.sessions.map(({ session, inherited, direct }) =>
               <li key={session.id}><button className="wd-link" title={session.title} onClick={() => openSession(session.id)}>{session.title}</button>
-                <small title={inherited?.project.name}>{inherited ? "继承自 " + inherited.project.name : "直接关联"}{inherited && direct ? " · 同时直接关联" : ""} · {modeName((inherited?.mount ?? direct)!)}</small>
+                <small title={inherited?.project.name}>{inherited ? "继承自 " + inherited.project.name : "直接关联"}{inherited && direct ? " · 同时直接关联" : ""} · {session.projectId && !activeProjects.has(session.projectId) ? "已停用" : modeName((inherited?.mount ?? direct)!)}</small>
                 {direct && (!session.projectId || activeProjects.has(session.projectId)) && <button className="wd-unlink" title="解除会话的直接关联，文件会保留" onClick={() => void run(async () => {
                   unwrap(await host.chats.workspaces.detach(session.id, direct.id))
                 })}>解除直接关联</button>}</li>)}</ul></>}

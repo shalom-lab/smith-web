@@ -13,8 +13,7 @@ interface LiveTurn {
 }
 const empty: Checkpoint = { history: [], status: null }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
-const scratchKey = "smith-web-new-chat-workspace"
-const projectKey = "smith-web-draft-project"
+const projectKey = "smith-web-draft-project-v2"
 function tabValue(key: string) {
   try { return sessionStorage.getItem(key) ?? undefined } catch { return undefined }
 }
@@ -34,7 +33,6 @@ export function useChat() {
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [draftProject, setDraftProject] = useState<string | undefined>(() => tabValue(projectKey))
-  const [scratchId, setScratchId] = useState<string>()
   const projectRefresh = useRef<Promise<unknown> | undefined>(undefined)
   const [id, setId] = useState<string | null>(null)
   const selected = useRef<string | null>(null)
@@ -131,11 +129,7 @@ export function useChat() {
       opened = h
       const rows = await refreshDirectory(h)
       if (!alive || !rows) return
-      const scratch = await h.restoreScratchId(tabValue(scratchKey))
-      if (!alive) return
       setHost(h)
-      rememberTab(scratchKey, scratch)
-      setScratchId(scratch)
       const latest = h.selectedSession()
       const restored = rows.some(row => row.id === latest) ? latest : null
       select(h, restored, restored ? undefined : tabValue(projectKey))
@@ -229,23 +223,37 @@ export function useChat() {
     }
   }, [host])
 
+  function selectCreated(h: WebHost, chat: SessionMeta, original: string | null) {
+    ++directoryRevision.current
+    setSessions(rows => [chat, ...rows.filter(row => row.id !== chat.id)])
+    if (selected.current === original) select(h, chat.id)
+    return chat.id
+  }
+
   async function getOrCreate(h: WebHost, title?: string) {
     if (selected.current) return selected.current
     if (creatingRef.current) throw new Error("正在创建对话")
     creatingRef.current = true
     setCreating(true)
     try {
-      const result = await h.createChat(title, draftProject ? undefined : scratchId, draftProject)
-      if (!draftProject && (result.ok || result.code === 409)) {
-        const next = await h.restoreScratchId()
-        setScratchId(next)
-        rememberTab(scratchKey, next)
+      const chat = unwrap(await h.createChat(title, undefined, draftProject))
+      return selectCreated(h, chat, null)
+    } finally { creatingRef.current = false; setCreating(false) }
+  }
+
+  async function addBrowserWorkspace() {
+    if (!host || creatingRef.current || selected.current !== id) return
+    creatingRef.current = true
+    setCreating(true)
+    try {
+      const ws = unwrap(await host.createWorkspace("浏览器工作区"))
+      if (id) {
+        unwrap(await host.linkWorkspace(ws.id, "session", id, "read-write"))
+        await refreshDirectory(host)
+        return id
       }
-      const chat = unwrap(result)
-      ++directoryRevision.current
-      setSessions(rows => [chat, ...rows.filter(row => row.id !== chat.id)])
-      select(h, chat.id)
-      return chat.id
+      const created = unwrap(await host.createChat(undefined, ws.id, draftProject))
+      return selectCreated(host, created, null)
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
@@ -255,12 +263,10 @@ export function useChat() {
     creatingRef.current = true
     setCreating(true)
     try {
-      const workspace = existingId ? host.workspaceFor(existingId) : unwrap(await host.pickWorkspace())
+      const workspace = existingId ? unwrap(await host.openWorkspace(existingId)) : unwrap(await host.pickWorkspace())
       if (!workspace || selected.current !== original) return
       const created = unwrap(await host.createChat(existingId ? undefined : workspace.name, workspace.id))
-      ++directoryRevision.current
-      setSessions(rows => [created, ...rows.filter(row => row.id !== created.id)])
-      if (selected.current === original) select(host, created.id)
+      selectCreated(host, created, original)
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
@@ -361,7 +367,7 @@ export function useChat() {
       return false
     }
   }
-  return { host, id, sessions, projects, draftProject, scratchId, projectChanged, view, queued, loading, error, setError,
+  return { host, id, sessions, projects, draftProject, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
     live: id ? runs[id] : undefined, creating,
     select: (target: string | null, projectId?: string) => { if (host && !creatingRef.current) select(host, target, projectId) }, startWorkspaceChat,
     isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation, changeInput,

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react"
 import { z } from "zod"
 
-const storageKey = "smith-web-tab-drafts-v1"
+const storageKey = "smith-web-tab-drafts-v2"
 const schema = z.record(z.string(), z.object({
   text: z.string(),
   // Keep a submitted draft until its user message appears after the recorded history boundary.

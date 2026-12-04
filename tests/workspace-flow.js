@@ -13,7 +13,7 @@ async function readText(directory, path) {
 }
 
 export async function verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, send, reload, contains, expect, until, setValue }) {
-  const currentId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session")
+  const currentId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   // The runner owns the verification handles so that reloading the application keeps their realm alive.
   const root = await navigator.storage.getDirectory()
   const a = await (await root.getDirectoryHandle("tree-a", { create: true })).getDirectoryHandle("Project", { create: true })
@@ -102,7 +102,7 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   await until(() => elements(".sw-file-editor textarea")[0]?.value === "original B", "Wrong target for project B editor")
 
   async function restore(id) {
-    frame.contentWindow.sessionStorage.setItem("smith-web-selected-session", id)
+    frame.contentWindow.sessionStorage.setItem("smith-web-selected-session-v2", id)
     await reload()
     await until(() => button("管理当前对话") && currentId() === id, "Bound chat failed to reopen")
   }
@@ -133,8 +133,8 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   await until(() => contains("请先解除下方关联") && contains("直接关联"), "Missing session preventing disconnect")
   expect(!button("确认断开"), "A linked directory could be disconnected")
   await click("返回对话")
-  await click("返回浏览器工作区")
-  await until(() => !button("管理当前对话") && contains("工作区里还没有文件"), "Browser virtual workspace did not recover")
+  await click("返回独立对话")
+  await until(() => !button("管理当前对话") && button("添加浏览器工作区"), "Browser virtual workspace did not recover")
   expect(!button("draft.md") && !button("chapters"), "Native files leaked into virtual storage")
 
   // Keep the saved handle but remove its physical target before reloading the application.
@@ -150,7 +150,7 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
     await click("确认删除")
     await until(() => !button("管理当前对话"), "Fixture chat remained selected after deletion")
   }
-  await until(() => contains("工作区里还没有文件"), "Virtual workspace was not selected after cleanup")
+  await until(() => button("添加浏览器工作区"), "Fresh chat unexpectedly has a workspace")
   await click("工作区管理")
   const localRow = () => panel()?.querySelector('[data-workspace-id="' + workspaceA + '"] .wd-row')
   const local = await until(localRow, "Saved workspace disappeared after reload")
@@ -161,5 +161,4 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   await until(() => !localRow(), "Unused workspace was not removed")
   expect(await readText(a, "draft.md") === "Only project A", "Disconnecting deleted a local file")
   await click("返回对话")
-  await click("收起工作区")
 }
