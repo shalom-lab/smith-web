@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
 import { InputQueue } from "./InputQueue"
@@ -11,9 +11,10 @@ import { ToolCatalog } from "./ToolCatalog"
 import { useTabDrafts } from "./drafts"
 import { routeKey } from "./host"
 import { ProjectPanel } from "./ProjectPanel"
-import { WorkspacePanel } from "./WorkspacePanel"
 import type { ToolScope } from "smith-agent-harness/interfaces"
 import { countConversationProgress, type Project, type SessionMeta, type SessionWorkspace } from "smith-agent-harness"
+
+const WorkspacePage = lazy(() => import("./WorkspacePanel"))
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
 const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
@@ -44,7 +45,7 @@ function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boole
   </div>
 }
 
-type Panel = "settings" | "tools" | "chat" | "project" | "workspaces" | null
+type Panel = "settings" | "tools" | "chat" | "project" | null
 const noSettings = () => null
 const noSubscription = () => () => {}
 const navigationBreakpoint = "(max-width: 760px)"
@@ -96,6 +97,18 @@ export default function App() {
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
+  const [workspacePage, setWorkspacePage] = useState(() => location.hash === "#workspaces")
+  useEffect(() => {
+    const navigate = () => { setWorkspacePage(location.hash === "#workspaces"); setPanel(null); setSidebar(false) }
+    window.addEventListener("hashchange", navigate)
+    return () => window.removeEventListener("hashchange", navigate)
+  }, [])
+  function showWorkspacePage(open: boolean) {
+    if (open !== (location.hash === "#workspaces")) location.hash = open ? "workspaces" : ""
+    setWorkspacePage(open)
+    setPanel(null)
+    setSidebar(false)
+  }
   const [panel, setPanel] = useState<Panel>(null)
   const [managedProjectId, setManagedProjectId] = useState<string>()
   const [mountChoice, setMountChoice] = useState<{ scopeId: string; mountId: string }>()
@@ -172,12 +185,14 @@ export default function App() {
     rememberLayout(collapsedNavigationKey, !desktopCollapsed)
   }
   function choose(target: string | null, projectId?: string) {
+    if (workspacePage) showWorkspacePage(false)
     chat.select(target, projectId)
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
   }
   function newChat() {
+    if (workspacePage) showWorkspacePage(false)
     if (projectId) { choose(null, projectClosed ? undefined : projectId); return }
     if (workspace?.kind !== "directory") { choose(null); return }
     setSidebar(false)
@@ -380,7 +395,7 @@ export default function App() {
           {missing.map(key => <div key={key}>{sessionList(byProject.get(key) ?? [])}</div>)}</details>}
       </section>
       <div className="sidebar-foot">
-        <button className="nav-item" disabled={!host} onClick={() => showPanel("workspaces")}><Icon name="folder"/>管理工作区</button>
+        <button className={"nav-item" + (workspacePage ? " selected" : "")} aria-current={workspacePage ? "page" : undefined} disabled={!host} onClick={() => showWorkspacePage(true)}><Icon name="folder"/>工作区管理</button>
         <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
           <span><strong>{project?.name ?? workspace?.name ?? "工作区"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspace?.kind === "directory" ? "本地文件夹" : "浏览器存储"}</small></span></div>
@@ -389,18 +404,19 @@ export default function App() {
     <main className="main-pane" inert={drawerOpen}><header className="workspace-header">
       <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
         title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
-        <span className="workspace-label" title={project?.name ?? workspace?.name}>{project?.name ?? (workspace?.kind === "directory" ? workspace.name : "工作台")}</span>
+        {workspacePage ? <strong>工作区管理</strong> : <><span className="workspace-label" title={project?.name}>{projectId ? project?.name ?? "项目不可用" : "独立对话"}</span>
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
-          <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
-      <div className="header-actions">
+          <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</>}</div>
+      {workspacePage ? <button className="tools-trigger" onClick={() => showWorkspacePage(false)}>返回对话</button> : <div className="header-actions">
         <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
         <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={!workspace}
           aria-label={filesLabel} title={filesLabel} aria-expanded={filesOpen} aria-controls={workspace ? "workspace-files" : undefined}
           aria-haspopup={wideFiles ? undefined : "dialog"}
           onClick={() => showFiles(!filesOpen)}><Icon name="panelRight"/></button>
-      </div>
+      </div>}
     </header>
-    <div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
+    {workspacePage ? host && <Suspense fallback={<p className="loading" role="status">正在读取…</p>}><WorkspacePage host={host} sessions={chat.sessions} projects={chat.projects} selected={mount?.workspaceId ?? workspaceId}
+      openProject={manageProject} openSession={choose}/></Suspense> : <><div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
         {loading && !live && <p className="loading" role="status">正在加载工作区…</p>}
         {projectClosed && <p className="notice">{project?.archived ? "项目已归档，可在此查看对话历史。" : "此项目当前不可用，已保留对话历史。"}</p>}
@@ -475,15 +491,14 @@ export default function App() {
           available={Boolean(host && !projectClosed && (live || !loading) && !view.readError && !session?.unreadable)}
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
-    </div></div></main>
-    {panel === "workspaces" && host && <WorkspacePanel host={host} selected={mount?.workspaceId ?? workspaceId} onClose={() => setPanel(null)}/>}
+    </div></div></>}</main>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject}
       onClose={() => setPanel(null)} onChange={async created => {
         await chat.projectChanged()
         if (created) choose(null, created.id)
       }}/>}
-    {host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
+    {!workspacePage && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
       drafts={fileDrafts.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
       project={project} mounts={mounts} mount={mount} onSelectMount={mountId => { if (scopeId) setMountChoice({ scopeId, mountId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}

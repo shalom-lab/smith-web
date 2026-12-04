@@ -43,6 +43,22 @@ class BrowserWorkspaceManager extends WorkspaceManager<Binding> {
         if (!lock) return failure("工作区正在用于草稿", 409)
         const unused = await this.checkUnused(id)
         if (!unused.ok) return unused
+        const record = await this.get(id)
+        if (!record.ok) return record
+        if (!record.data) return failure("工作区不存在", 404)
+        if (record.data.binding === null) {
+          const removed = await this.owner.runExclusive(JSON.stringify(["directory", id]), async () => {
+            try {
+              const origin = await navigator.storage.getDirectory()
+              const parent = await origin.getDirectoryHandle(this.dbName + "-workspaces")
+              await parent.removeEntry(id, { recursive: true })
+            } catch (error) {
+              if (!(error instanceof DOMException && error.name === "NotFoundError")) return errorResult(error)
+            }
+            return success(undefined)
+          })
+          if (!removed.ok) return removed
+        }
         const result = await super.delete(id)
         if (result.ok) this.changed(id, null)
         return result
@@ -126,6 +142,12 @@ export class WebWorkspaces {
         }
       })
     } catch (error) { return errorResult(error) }
+  }
+
+  async listRecords() {
+    const records = await this.database.list()
+    return records.ok ? success(records.data.map(({ id, name, binding }) =>
+      ({ id, name, kind: binding ? "directory" as const : "opfs" as const }))) : records
   }
 
   newScratchId() { return "opfs-" + crypto.randomUUID() }
@@ -255,11 +277,11 @@ export class WebWorkspaces {
   }
 
   /** Reopen a known session/project binding. Older OPFS workspaces predate the registry. */
-  async ensureBrowserWorkspace(id: string, create = true): Promise<Result<WebWorkspace>> {
+  async ensureBrowserWorkspace(id: string, create = true, name = "浏览器工作区"): Promise<Result<WebWorkspace>> {
     const result = await this.openDirectory(id)
     if (result.ok || result.code !== 404 || id.startsWith("directory-")) return result
     try { await this.browserRoot(id, create) } catch (error) { return errorResult(error) }
-    const registered = await this.records.add({ id, name: "浏览器工作区", binding: null })
+    const registered = await this.records.add({ id, name, binding: null })
     if (!registered.ok && registered.code !== 409) return registered
     return this.openDirectory(id)
   }

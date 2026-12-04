@@ -1,0 +1,36 @@
+.wd-page { flex: 1; overflow: auto; }
+.wd-body { max-width: 960px; margin: 0 auto; padding: clamp(20px, 4vw, 56px); border: 0; min-width: 0; }
+.wd-toolbar, .wd-toolbar > div, .wd-form, .wd-actions, .wd-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.wd-toolbar { justify-content: space-between; margin-bottom: 20px; }
+.wd-toolbar h1 { font-size: 21px; }
+.wd-toolbar h1 small { font: 13px var(--mono); color: var(--muted); }
+.wd-toolbar button { display: inline-flex; align-items: center; gap: 6px; }
+.wd-page ul { list-style: none; margin: 0; padding: 0; }
+.wd-list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--surface); }
+.wd-list:empty { display: none; }
+.wd-list > li + li { border-top: 1px solid var(--line); }
+.wd-row { width: 100%; background: transparent; padding: 14px 16px; border: 0; display: grid; grid-template-columns: 20px minmax(0, 1fr) 68px 106px 16px; gap: 10px; align-items: center; text-align: left; }
+.wd-row:hover, .wd-row[aria-expanded=true] { background: #f0f3e9; }
+.wd-row[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.wd-name, .wd-link, .wd-detail li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wd-name { font-weight: 650; }
+.wd-page small, .wd-empty { font-size: 12px; color: var(--muted); }
+.wd-detail { border-top: 1px solid var(--line); padding: 12px 16px 16px; }
+.wd-actions button, .wd-link, .wd-unlink { border: 0; background: transparent; padding: 4px 0; text-align: left; }
+.wd-actions button:hover, .wd-link:hover, .wd-unlink:hover { text-decoration: underline; }
+.wd-actions { gap: 18px; }
+.wd-actions .wd-remove { color: #9c3827; margin-left: auto; }
+.wd-detail h2 { margin: 16px 0 4px; font-size: 12px; color: var(--muted); }
+.wd-detail li { display: flex; align-items: center; gap: 12px; }
+.wd-link { max-width: 50%; }
+.wd-unlink { margin-left: auto; flex-shrink: 0; font-size: 12px; }
+.wd-form, .wd-confirm, .wd-empty, .wd-error { margin: 10px 0; }
+.wd-form input, .wd-form select { min-width: 0; max-width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: white; }
+.wd-confirm, .wd-error { color: #852d22; }
+.wd-row:focus-visible { outline-offset: -3px; }
+@media (max-width: 560px) {
+  .wd-body { padding: 18px 12px; }
+  .wd-row { grid-template-columns: 18px 1fr auto 14px; gap: 6px; }
+  .wd-row small:nth-child(3) { grid-column: 2; grid-row: 2; }
+  .wd-detail li { flex-wrap: wrap; gap: 4px 8px; }
+}

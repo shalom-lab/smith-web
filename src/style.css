@@ -89,7 +89,7 @@ button, h1, h2, h3, p { margin: 0; }
 .chat-title { min-width: 0; background: transparent; border: 0; padding: 4px 3px; display: flex; align-items: center; gap: 6px; font: inherit; border-radius: 4px; }
 .chat-title:hover { background: #e9eddf; }
 .headline i { font-style: normal; color: #a5aa9a; font-size: 15px; }
-.workspace-label { color: var(--muted); flex: none; }
+.workspace-label { color: var(--muted); max-width: min(32vw, 24ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-header .navigation-toggle { flex: none; border: 1px solid #d0d3c7; background: #fcfcf6; color: #454d3f; }
 .workspace-header .navigation-toggle:hover { background: #eff1e6; }
 .workspace-header .workspace-toggle[aria-expanded="true"] { background: #e6ecd9; border-color: #b8c5a7; }

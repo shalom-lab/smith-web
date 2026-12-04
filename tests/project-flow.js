@@ -81,10 +81,28 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
     throw error
   })
   expect(!gone, "Deleting the conversation removed its OPFS workspace")
-  await click("管理工作区")
-  await until(() => elements("dialog select")[0]?.querySelector(`option[value="${secondRoot}"]`), "Workspace list did not load")
-  expect(elements("dialog select")[0].querySelector(`option[value="${firstRoot}"]`), "Deleting a conversation removed the workspace record")
-  await closeSettings()
+  await click("工作区管理")
+  const record = id => elements(".wd-list [data-workspace-id]").find(el => el.dataset.workspaceId === id)
+  await until(() => record(secondRoot), "Workspace list did not load")
+  expect(frame.contentWindow.location.hash === "#workspaces" && !button("管理当前对话"), "Management is not an independent page")
+  frame.style.width = "390px"
+  await until(() => button("打开导航"), "Mobile management layout did not activate")
+  const list = elements(".wd-page")[0]
+  expect(list.scrollWidth <= list.clientWidth + 1, "Workspace list overflows on mobile")
+  frame.style.width = ""
+  expect(record(firstRoot), "Deleting a conversation removed the workspace record")
+  await click("新建工作区")
+  setValue(elements('input[aria-label="工作区名称"]')[0], "临时草稿")
+  await click("创建")
+  const fresh = await until(() => elements('.wd-row[aria-expanded="true"]').find(el => el.textContent.includes("临时草稿")), "New workspace missing")
+  const tempId = fresh.parentElement.dataset.workspaceId
+  const temp = await parent.getDirectoryHandle(tempId)
+  await temp.getFileHandle("example.txt", { create: true })
+  await click("删除工作区")
+  await click("确认删除")
+  await until(() => !record(tempId), "Deleted workspace remained in list")
+  expect(await parent.getDirectoryHandle(tempId).then(() => false, err => err.name === "NotFoundError"), "OPFS files remained after deletion")
+  await click("返回对话")
   // Restore an older session that already points at the owner's workspace.
   const sharedRoot = scratchId()
   await createFile("retained.md", "used by another session")
@@ -132,6 +150,18 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "A second project chat did not share the file")
   expect(sessionId() !== writer && !contains("File saved."), "Two project chats shared a transcript")
 
+  expect(elements(".workspace-label")[0].textContent === "手册", "Project breadcrumb used a folder name")
+  await click("工作区管理")
+  await until(() => elements(".wd-detail").some(el => el.textContent.includes("继承自 手册") &&
+    el.textContent.includes("write fixture") && el.textContent.includes("read fixture")), "Inherited sessions were not listed by project")
+  await click("添加关联")
+  const target = await until(() => elements('select[aria-label="关联对象"]')[0], "Missing link editor")
+  select(target, "session:" + legacySession)
+  await click("关联")
+  await until(() => elements(".wd-detail li").some(el => el.textContent.includes("legacy browser chat") && el.textContent.includes("直接关联")), "Direct session link was not listed")
+  await click("解除直接关联")
+  await until(() => !elements(".wd-detail li").some(el => el.textContent.includes("legacy browser chat")), "Unlinked session remained")
+  await click("返回对话")
   await openWorkspace()
   await click("hello.txt")
   await until(() => editor()?.value === "Hello from Smith", "Original project file was unreadable")

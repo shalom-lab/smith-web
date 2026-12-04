@@ -124,6 +124,15 @@ export async function openWebHost() {
     }
     return {
       smith: { events, sessions }, chats, notes, plans, presets, projects, workspaces: workspaces.records,
+      listWorkspaceRecords: () => workspaces.listRecords(),
+      createWorkspace: (name: string) => name.trim() ? workspaces.ensureBrowserWorkspace(workspaces.newScratchId(), true, name.trim())
+        : Promise.resolve(failure("请输入工作区名称", 400)),
+      linkWorkspace: (workspaceId: string, target: "project" | "session", targetId: string, mode: ProjectWorkspaceMode) =>
+        workspaces.withConnected(workspaceId, async ws => {
+          const mount = { workspaceId, label: ws.name, mode }
+          const result = target === "project" ? await projects.attach(targetId, mount) : await chats.workspaces.attach(targetId, mount)
+          return result.ok ? success(undefined) : result
+        }),
       canPickWorkspace: workspaces.canPick,
       pickWorkspace: (mode?: "read" | "readwrite") => workspaces.pick(mode),
       async restoreScratchId(saved?: string) {
