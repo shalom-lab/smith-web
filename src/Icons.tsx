@@ -6,6 +6,8 @@ const paths = {
   move: "M3 7V5h6l2 3h10v12H3v-7m-2 0h12m-4-4 4 4-4 4",
   plus: "M12 5v14M5 12h14",
   chat: "M20 14a3 3 0 0 1-3 3H9l-5 4v-5a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3z",
+  refresh: "M20 4v6h-6M20 10a8 8 0 1 0 0 5",
+  browser: "M3 4h18v16H3zM3 9h18",
   folder: "M3 7V5a2 2 0 0 1 2-2h4l3 4h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7h17",
   settings: "M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11M8 3v6m5 0v6m-7 0v6",
   panel: "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18",

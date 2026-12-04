@@ -51,6 +51,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
   const probes = []
   const credentials = { alpha: "Bearer fixture-key-a", beta: "Bearer fixture-key-b" }
   let legacyBootstrap = false
+  let interruptedMessages
   let appOrigin
 
   const api = createServer(async (req, res) => {
@@ -153,6 +154,17 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         emit({ tool_calls: [{ index: 0, id: crypto.randomUUID(), type: "function",
           function: { name: available ? name : "expand_tool", arguments: JSON.stringify(args) } }] })
         reason = "tool_calls"
+      } else if (prompt === "resume after reload") {
+        if (!interruptedMessages) {
+          interruptedMessages = body.messages
+          emit({ content: "Waiting for reload" })
+          return
+        }
+        assert.deepEqual(body.messages, interruptedMessages, "Recovery must reuse the original conversation")
+        emit({ content: "Recovered after reload" })
+      } else if (prompt === "queue steer fixture") {
+        emit({ content: "Waiting for steering" })
+        return
       } else if (prompt === "stream fixture") {
         emit({ content: "Streaming now" })
         await continueStream.promise

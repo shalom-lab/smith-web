@@ -54,9 +54,20 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   const path = "docs/旅行笔记.md"
   const saved = "保存于工作区的正文"
   const edited = "第一行，Smith。\n第二行 🧭\n"
-  const dock = elements(".sw-file-editor")[0].closest("aside")
-  expect(dock && dock.getBoundingClientRect().left >= doc().querySelector("main").getBoundingClientRect().right - 1,
-    "The desktop files panel did not occupy a separate right column")
+  const tree = doc().querySelector("aside#workspace-files")
+  const preview = elements(".sw-file-editor")[0].closest("aside#workspace-preview")
+  expect(tree && preview && !tree.querySelector(".sw-file-editor") &&
+    tree.getBoundingClientRect().left >= doc().querySelector("main").getBoundingClientRect().right - 1 &&
+    preview.getBoundingClientRect().left >= tree.getBoundingClientRect().right - 1,
+    "Desktop file preview and tree must occupy separate columns to the right of chat")
+  const headers = [doc().querySelector("main > header"), tree.querySelector("header"), preview.querySelector("header")]
+  const bounds = headers.map(header => header.getBoundingClientRect())
+  expect(bounds.every(rect => Math.abs(rect.top - bounds[0].top) < 1 && Math.abs(rect.bottom - bounds[0].bottom) < 1),
+    "Desktop header dividers do not align across chat, files and preview")
+  expect(button("打开本地文件夹")?.closest("header") === headers[1] && !tree.querySelector(".sw-panel-body .sw-workspace-source"),
+    "Workspace location controls must stay in the header above the tree")
+  await click("关闭文件预览")
+  expect(tree.getClientRects().length && !doc().querySelector("#workspace-preview"), "Closing preview hid the file tree")
   await makeFile(path, saved)
   await until(() => button("docs")?.getAttribute("aria-expanded") === "true" &&
     button("旅行笔记.md")?.getAttribute("aria-pressed") === "true", "Saving a nested file left it hidden in the tree")
@@ -82,9 +93,10 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   await until(() => doc().querySelector("dialog:modal .sw-file-editor textarea")?.value === edited,
     "Opening the mobile workspace lost the desktop edit")
   expect(doc().documentElement.scrollWidth <= 390, "Mobile files drawer overflowed horizontally")
-  await click("关闭面板")
-  await click("展开工作区")
-  await until(() => editor()?.value === edited, "Closing and reopening the phone drawer discarded the file edit")
+  await click("返回文件树")
+  await until(() => doc().querySelector("dialog:modal#workspace-files") && !editor(), "Returning did not show the standalone tree")
+  await click("旅行笔记.md")
+  await until(() => editor()?.value === edited, "Returning from the tree discarded a mobile edit")
   frame.style.width = ""
   await until(() => !doc().querySelector("dialog:modal") && editor()?.value === edited,
     "Returning to the desktop lost the open editor")

@@ -78,7 +78,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   const observer = frame.contentWindow.open("/smith-web/", "_blank")
   expect(observer, "Could not open another view of the workspace")
   try {
-    const otherEditor = () => observer.document.querySelector("#workspace-files .sw-file-editor textarea")
+    const otherEditor = () => observer.document.querySelector("#workspace-preview .sw-file-editor textarea")
     const otherButton = label => [...observer.document.querySelectorAll("button")]
       .find(el => el.getClientRects().length && !el.disabled && (el.getAttribute("aria-label") || el.innerText).trim() === label)
     const otherChat = await until(() => otherButton("write fixture"), "The peer could not select another project chat")

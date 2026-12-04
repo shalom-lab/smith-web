@@ -3,7 +3,7 @@ import {
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredSessions, registerDiagnosticsTool, registerFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerProjectFileTools, registerPromptPresetTools, registerStatusTool, failure, success,
-  type Grant, type ModelBinding, type ExpectedModel, type Project, type ProjectRootMode, type Result, type SmithOptions
+  type Grant, type ModelBinding, type InputRoute, type Project, type ProjectRootMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
 import { WebWorkspaces, type WebWorkspace } from "./workspaces"
@@ -116,7 +116,7 @@ export async function openWebHost() {
     for (const name of ["write_file", "edit_file", "save_note"])
       grants.set(name, { visibility: "discoverable", permission: "ask" })
 
-    function open(location: ChatLocation, sessionId: string, requireExisting: boolean, expectedModel?: ExpectedModel) {
+    function open(location: ChatLocation, sessionId: string, requireExisting: boolean, expectedModel?: InputRoute) {
       const { projectId } = location
       const content = projectId
         ? "此对话属于一个项目。文件路径默认相对于主目录；用 list_roots 查看当前任务可用的目录，访问附加目录时传入 rootId。项目对话共享文件，会话历史和笔记各自独立。"
@@ -178,11 +178,11 @@ export async function openWebHost() {
         if (created.ok) sessionLocations.set(created.data.id, location)
         return created
       },
-      open: (sessionId: string, expectedModel?: ExpectedModel) => open(forSession(sessionId), sessionId, true, expectedModel),
-      async previewContextUsage(sessionId: string | null, draft: string, expectedModel: ExpectedModel, signal: AbortSignal, draftLocation: ChatLocation = {}) {
+      open: (sessionId: string, expectedModel?: InputRoute) => open(forSession(sessionId), sessionId, true, expectedModel),
+      async previewContextUsage(sessionId: string | null, draft: string, expectedModel: InputRoute, signal: AbortSignal, draftLocation: ChatLocation = {}) {
         try {
           const workspace = sessionId === null ? draftLocation : forSession(sessionId)
-          return await open(workspace, sessionId ?? crypto.randomUUID(), sessionId !== null, expectedModel).previewContextUsage(draft, signal)
+          return await open(workspace, sessionId ?? crypto.randomUUID(), sessionId !== null, expectedModel).context.previewUsage(draft, signal)
         } catch (error) { return failure(error instanceof Error ? error.message : String(error)) }
       },
       settings: models.read,

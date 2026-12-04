@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import type { ContextUsage, ContextUsageSnapshot, ExpectedModel } from "smith-agent-harness"
+import type { ContextUsage, ContextUsageSnapshot, InputRoute } from "smith-agent-harness"
 import type { WebHost } from "./host"
 import { Icon } from "./Icons"
 import "./ContextMeter.css"
@@ -22,7 +22,7 @@ interface Props {
   workspaceId?: string
   projectId?: string
   draft: string
-  model: ExpectedModel
+  model: InputRoute
   modelLabel: string
   textOnly: boolean
   snapshot?: ContextUsageSnapshot | null

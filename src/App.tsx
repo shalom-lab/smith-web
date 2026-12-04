@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
+import { InputQueue } from "./InputQueue"
 import { FilesPanel, SettingsPanel, type FileDraft } from "./Panels"
 import { useChat } from "./useChat"
 import { ChatSettings } from "./ChatSettings"
@@ -9,7 +10,7 @@ import { ToolCatalog } from "./ToolCatalog"
 import { useTabDrafts } from "./drafts"
 import { routeKey } from "./host"
 import { ProjectPanel } from "./ProjectPanel"
-import type { Project, SessionMeta } from "smith-agent-harness"
+import { countConversationProgress, type Project, type SessionMeta } from "smith-agent-harness"
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
 const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
@@ -128,9 +129,12 @@ export default function App() {
   const modelLabel = demo ? "Smith Local" : (provider?.name ?? "提供方已移除") + " · " + modelName
   const expectedModel = { providerId: providerId ?? "demo", modelName: modelName ?? "smith-local",
     ...(provider && modelName && { routeKey: routeKey(provider, modelName) }) }
+  const progress = useMemo(() => countConversationProgress(view.history), [view.history])
   const status = view.status
+  const unfinishedTaskId = status?.status === "unfinished" ? status.taskId : undefined
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
-  const locked = loading || projectClosed || Boolean(live) || waiting || chat.creating || switchingModel || !!view.readError || !!session?.unreadable || !host
+  const inputLocked = loading || projectClosed || chat.creating || switchingModel || !!view.readError || !!session?.unreadable || !host
+  const locked = inputLocked || Boolean(live) || waiting
   const last = view.history.at(-1)
   const welcome = !projectClosed && !view.readError && !loading && !view.history.length && !live && !waiting
 
@@ -179,7 +183,9 @@ export default function App() {
   function manage(target: string, trigger: HTMLElement) {
     managementTrigger.current = trigger
     setManagedId(target)
-    showPanel("chat")
+    setPanel("chat")
+    if (!drawer.current?.contains(trigger)) setSidebar(false)
+    setModelMenu(false)
   }
   function rememberCaret() {
     const field = input.current
@@ -208,10 +214,10 @@ export default function App() {
   }, [panel, managedProjectId, managedProject])
   async function send(continuation = false) {
     const message = continuation ? "请从上一条回复截断的地方继续。" : draft.trim()
-    if (locked || !message) return
+    if (inputLocked || !message) return
     atBottom.current = true
     const submitted = { text: draft, afterMessage: last?.id ?? null }
-    const { accepted, target } = await chat.perform(agent => agent.run(message), message, expectedModel, target => {
+    const { accepted, target } = await chat.enqueue(message, expectedModel, target => {
       if (continuation) return
       setDrafts(all => {
         if (all[draftKey] !== entry) return all
@@ -273,6 +279,7 @@ export default function App() {
     const opener = openDrawer.current
     side?.querySelector<HTMLElement>("button")?.focus()
     function handle(e: KeyboardEvent) {
+      if (managementTrigger.current && document.querySelector(".chat-settings[open]")) return
       if (e.key === "Escape") setSidebar(false)
       if (e.key !== "Tab" || !side) return
       const buttons = [...side.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")].filter(el => el.offsetParent)
@@ -306,7 +313,7 @@ export default function App() {
       onClick={() => choose(row.id)} disabled={!host || chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
       {row.unreadable && <small className="chat-unreadable">读取失败</small>}</button>
       <button type="button" className="chat-more" aria-label={"管理对话：" + row.title} title={"管理对话：" + row.title}
-        aria-haspopup="dialog" disabled={chat.creating} onPointerDown={rememberCaret}
+        aria-haspopup="dialog" aria-expanded={panel === "chat" && managedId === row.id && drawer.current?.contains(managementTrigger.current) === true} disabled={chat.creating} onPointerDown={rememberCaret}
         onClick={e => manage(row.id, e.currentTarget)}>⋯</button></li>)}</ul>
   }
   const byProject = new Map<string | undefined, SessionMeta[]>()
@@ -387,19 +394,25 @@ export default function App() {
         {!projectClosed && !live && status?.status === "waiting_user_reply" && <Questions key={status.pending.callId} pending={status.pending}
           onAnswer={answers => void chat.perform(agent => agent.resume(status.pending.callId, answers), "", expectedModel)} onStop={() => void chat.stop()}/>}
         {!projectClosed && !live && status?.status === "waiting_approval" && <ApprovalRequest pending={status.pending}
-          onDecide={allow => void chat.perform(agent => allow ? agent.approve(status.pending.approvalId) : agent.deny(status.pending.approvalId), "", expectedModel)}/>}
+          onDecide={allow => void chat.perform(agent => allow ? agent.approvals.approve(status.pending.approvalId) : agent.approvals.deny(status.pending.approvalId), "", expectedModel)}/>}
         {!live && status?.status === "unfinished" && <p className="notice">此轮执行尚未结束。
+          {unfinishedTaskId && !projectClosed && <button type="button" className="text-action" disabled={locked}
+            onClick={() => void chat.perform(agent => agent.resumeTask(unfinishedTaskId), "", expectedModel)}>恢复原任务</button>}
           <button className="text-action" onClick={() => void chat.stop()}>停止此轮</button></p>}
         {status?.unresolvedOperations?.map(op => <OperationRecovery key={op.operationId} toolName={op.toolName}
           disabled={locked || status.status !== "idle"} onCheck={() => chat.checkOperation(op.operationId)}
-          onRetry={() => chat.perform(agent => agent.retryOperation(op.operationId, { requireNotCompleted: true }), "", expectedModel)}/>)}
+          onRetry={() => chat.perform(agent => agent.operations.retry(op.operationId, { requireNotCompleted: true }), "", expectedModel)}/>)}
       </div>
     </div>
     <div className="composer-wrap"><div className="composer-inner">
       {chat.error && <div className="error-bar" role="alert"><span>{chat.error}</span>
         <button className="icon-button" aria-label="关闭提示" onClick={() => chat.setError("")}><Icon name="x" size={14}/></button></div>}
+      <InputQueue items={chat.queued} taskId={live ? unfinishedTaskId : undefined} disabled={inputLocked}
+        update={(key, text) => chat.changeInput(queue => queue.update(key, text))}
+        remove={key => chat.changeInput(queue => queue.delete(key))}
+        steer={(key, taskId) => chat.changeInput(queue => queue.steer(key, taskId))}/>
       <form className="composer" onSubmit={e => { e.preventDefault(); send() }}>
-        <textarea rows={1} ref={input} disabled={!host || loading || projectClosed} aria-label="消息" placeholder={projectClosed ? "此项目的历史对话仅供查阅" : waiting ? "请先完成上方的确认，再继续对话…" : "给 Smith 发送消息…"}
+        <textarea rows={1} ref={input} disabled={!host || loading || projectClosed} aria-label="消息" placeholder={projectClosed ? "此项目的历史对话仅供查阅" : live || waiting ? "添加到待发送队列…" : "给 Smith 发送消息…"}
           value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) { e.preventDefault(); send() }
           }}/>
@@ -423,11 +436,15 @@ export default function App() {
               {Boolean(settings?.providers.length) && <p className="model-routing">发送时，会话上下文会发往选中的提供方。</p>}
             </div>}
           </div>
-          {live ? <button className="send stop" type="button" aria-label="停止生成" title="停止生成" onClick={() => void chat.stop()}><Icon name="stop" size={16}/></button>
-            : <button className="send" type="submit" aria-label="发送消息" title="发送消息" disabled={locked || !draft.trim()}><Icon name="up" size={20}/></button>}
+          <div className="composer-send-actions">{live && <button className="send stop" type="button" aria-label="停止生成" title="停止生成" onClick={() => void chat.stop()}><Icon name="stop" size={16}/></button>}
+            {(!live || draft.trim()) && <button className="send" type="submit" aria-label="发送消息" title={live || waiting ? "加入队列" : "发送消息"} disabled={inputLocked || !draft.trim()}><Icon name="up" size={20}/></button>}</div>
         </div>
       </form>
       <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : provider?.hasKey ? "自带密钥" : "检查提供方设置"}</span>
+        {!loading && !view.readError && !session?.unreadable && <span className="conversation-count"
+          title="当前对话的已记录历史：独立提问算一轮，助手回复或发起工具调用算一步。">
+          {progress.turns} 轮 · {progress.steps} 步
+        </span>}
         <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span>
         <ContextMeter key={draftKey} host={host} sessionId={id} draft={draft} model={expectedModel} modelLabel={modelLabel}
           workspaceId={workspaceId} projectId={projectId}
@@ -448,6 +465,7 @@ export default function App() {
       project={project} root={root} onSelectRoot={rootId => { if (project) setRootChoice({ projectId: project.id, rootId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
+      anchor={drawer.current?.contains(managementTrigger.current) ? managementTrigger.current : null}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
         idle: !loading && !live && status?.status === "idle", hasMessages: (status?.messageCount ?? view.history.length) > 0
       } : undefined} onClose={closeManagement} onChanged={removed => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { getSessionStatus, type AgentEvent, type AgentRuntime, type Outcome, type Result, type SessionMeta,
-  type ContextUsageSnapshot, type ExpectedModel, type Project, type SessionStatus, type StoredMessage } from "smith-agent-harness"
+  type ContextUsageSnapshot, type InputQueueEntry, type InputRoute, type Project, type SessionStatus, type StoredMessage } from "smith-agent-harness"
 import { openWebHost, type WebHost } from "./host"
 
 interface Checkpoint { history: StoredMessage[]; status: SessionStatus | null; readError?: string }
@@ -39,6 +39,8 @@ export function useChat() {
   const [id, setId] = useState<string | null>(null)
   const selected = useRef<string | null>(null)
   const [view, setView] = useState<Checkpoint>(empty)
+  const [queued, setQueued] = useState<InputQueueEntry[]>([])
+  const queueRevision = useRef(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [runs, setRuns] = useState<Record<string, LiveTurn>>({})
@@ -61,13 +63,24 @@ export function useChat() {
     return rows
   }
 
+  async function loadQueue(h: WebHost, sessionId: string) {
+    if (selected.current !== sessionId) return
+    const version = ++queueRevision.current
+    try {
+      const items = unwrap(await (agents.current.get(sessionId) ?? h.open(sessionId)).inputQueue.list())
+      if (selected.current === sessionId && version === queueRevision.current) setQueued(items)
+    } catch (err) {
+      if (selected.current === sessionId && version === queueRevision.current) setError(errorText(err))
+    }
+  }
+
   async function loadView(h: WebHost, sessionId: string) {
     if (selected.current !== sessionId) return
     const version = ++viewRevision.current
     let checkpoint: SessionStatus | null = null
     try {
       const [messages, status] = await Promise.all([h.chats.getHistory(sessionId),
-        getSessionStatus(h.smith.sessions, sessionId, { includeMessageCount: true })])
+        getSessionStatus(h.smith.sessions, sessionId, { includeMessageCount: true }), loadQueue(h, sessionId)])
       if (version !== viewRevision.current || selected.current !== sessionId) return
       checkpoint = unwrap(status)
       setView({ history: unwrap(messages), status: checkpoint })
@@ -75,7 +88,7 @@ export function useChat() {
     } catch (err) {
       if (version === viewRevision.current) {
         // An idle head is enough to offer confirmed cleanup even if an older page is unreadable.
-        setView({ history: [], status: checkpoint?.status === "idle" ? checkpoint : null, readError: errorText(err) || "读取失败" })
+        setView({ ...empty, status: checkpoint?.status === "idle" ? checkpoint : null, readError: errorText(err) || "读取失败" })
         await refreshDirectory(h).catch(() => {})
       }
     } finally {
@@ -90,6 +103,7 @@ export function useChat() {
     setDraftProject(projectId)
     rememberTab(projectKey, projectId)
     setView(empty)
+    setQueued([])
     setError("")
     setLoading(Boolean(sessionId))
     h.selectSession(sessionId)
@@ -151,6 +165,10 @@ export function useChat() {
     const report = (err: unknown) => setError(errorText(err))
     const onFocus = () => { void synchronize(host, undefined, true).catch(report) }
     const onChange = (event: MessageEvent<unknown>) => {
+      if (typeof event.data === "object" && event.data && "queue" in event.data && typeof event.data.queue === "string") {
+        void loadQueue(host, event.data.queue)
+        return
+      }
       if (typeof event.data !== "string") return
       dirty.add(event.data)
       if (timer !== undefined) return
@@ -172,6 +190,13 @@ export function useChat() {
         return
       }
       if (!("sessionId" in event)) return
+      if (event.type === "input_queue_changed") {
+        channel?.postMessage({ queue: event.sessionId })
+        void loadQueue(host, event.sessionId)
+        return
+      }
+      if (event.type === "model_start" && selected.current === event.sessionId && agents.current.has(event.sessionId))
+        void loadView(host, event.sessionId)
       if (["session_created", "session_renamed", "session_deleted", "session_cleared", "session_saved",
         "session_model_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
       if (event.type === "session_model_changed") {
@@ -235,7 +260,7 @@ export function useChat() {
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
-  async function perform(action: (agent: AgentRuntime) => Promise<Result<Outcome>>, text = "", expectedModel?: ExpectedModel,
+  async function perform(action: ((agent: AgentRuntime) => Promise<Result<Outcome>>) | null, text = "", expectedModel?: InputRoute,
     onTarget?: (target: string) => void) {
     if (!host || creatingRef.current || id !== selected.current) return { accepted: false, target: id }
     let target: string | undefined
@@ -244,7 +269,14 @@ export function useChat() {
     try {
       const startCount = view.history.length
       target = await getOrCreate(host, text.trim().slice(0, 44) || undefined)
-      if (agents.current.has(target)) return { accepted: false, target }
+      const active = agents.current.get(target)
+      if (active) {
+        if (action) return { accepted: false, target }
+        onTarget?.(target)
+        unwrap(await active.inputQueue.add(text))
+        accepted = true
+        return { accepted, target }
+      }
       onTarget?.(target)
       const agent = host.open(target, expectedModel)
       agents.current.set(target, agent)
@@ -252,7 +284,7 @@ export function useChat() {
       const key = target
       setRuns(previous => ({ ...previous, [key]: { optimistic: text, startCount, stream: "", progress: "Smith 正在思考" } }))
       setError("")
-      const result = await action(agent)
+      const result = action ? await action(agent) : await agent.inputQueue.add(text)
       accepted = result.ok
       if (!result.ok && text) {
         // A provider may fail after the user's message has been checkpointed.
@@ -261,7 +293,8 @@ export function useChat() {
         accepted = Boolean(history.ok && history.data.some(row =>
           row.role === "user" && row.content === text && !previousIds.has(row.id)))
       }
-      unwrap(result)
+      if (!result.ok) throw new Error(result.msg)
+      if (!action) unwrap(await agent.inputQueue.drain())
     } catch (err) {
       if (!target || selected.current === target) setError(errorText(err))
     } finally {
@@ -304,7 +337,7 @@ export function useChat() {
   async function checkOperation(operationId: string) {
     if (!host || !id || id !== selected.current || agents.current.has(id)) return null
     try {
-      const result = unwrap(await host.open(id).checkOperation(operationId))
+      const result = unwrap(await host.open(id).operations.check(operationId))
       await loadView(host, id)
       return selected.current === id ? result.status : null
     } catch (err) { if (selected.current === id) setError(errorText(err)); return null }
@@ -313,10 +346,22 @@ export function useChat() {
     if (!host) return
     await (projectRefresh.current ?? refreshDirectory(host))
   }
-  return { host, id, sessions, projects, draftProject, scratchId, projectChanged, view, loading, error, setError,
+  async function changeInput(action: (queue: AgentRuntime["inputQueue"]) => Promise<Result<void>>) {
+    if (!host || !id || selected.current !== id) return false
+    try {
+      unwrap(await action((agents.current.get(id) ?? host.open(id)).inputQueue))
+      return true
+    } catch (err) {
+      if (selected.current === id) setError(errorText(err))
+      await loadQueue(host, id)
+      return false
+    }
+  }
+  return { host, id, sessions, projects, draftProject, scratchId, projectChanged, view, queued, loading, error, setError,
     live: id ? runs[id] : undefined, creating,
     select: (target: string | null, projectId?: string) => { if (host && !creatingRef.current) select(host, target, projectId) }, startWorkspaceChat,
-    isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation,
+    isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation, changeInput,
+    enqueue: (text: string, model: InputRoute, onTarget: (id: string) => void) => perform(null, text, model, onTarget),
     refreshSession: async (target: string) => { if (host) await synchronize(host, new Set([target])) },
     refresh: () => host && refreshDirectory(host).catch(err => setError(errorText(err))) }
 }
