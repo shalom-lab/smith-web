@@ -128,18 +128,18 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         res.write("data: " + JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] }) + "\n\n")
       }
       let reason = "stop"
-      const projectRootId = typeof prompt === "string" && /^project guarded write ([\w-]+)$/.exec(prompt)?.[1]
+      const projectMountId = typeof prompt === "string" && /^project guarded write ([\w-]+)$/.exec(prompt)?.[1]
       if (completedCall && completedCall.function.name !== "expand_tool") {
         const result = JSON.parse(last.content)
-        if (projectRootId) {
+        if (projectMountId) {
           assert.equal(result.code, 403, last.content)
           emit({ content: "Project policy denied the stale approval." })
         } else {
           assert.equal(result.ok, true, last.content)
           emit({ content: prompt === "read fixture" ? "Read back: " + result.data.text : "File saved." })
         }
-      } else if (prompt === "edit project fixture" || prompt === "write fixture" || prompt === "read fixture" || projectRootId) {
-        const write = prompt === "write fixture" || !!projectRootId
+      } else if (prompt === "edit project fixture" || prompt === "write fixture" || prompt === "read fixture" || projectMountId) {
+        const write = prompt === "write fixture" || !!projectMountId
         const edit = prompt === "edit project fixture"
         const name = edit ? "edit_file" : write ? "write_file" : "read_file"
         const available = body.tools.some(tool => tool.function.name === name)
@@ -148,8 +148,8 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
           .map(row => JSON.parse(row.content).data).findLast(data => data?.path === "hello.txt" && typeof data.text === "string")
         if (edit) assert.ok(previousRead?.revision, "The model did not receive the previous read revision")
         const args = !available ? { name } : edit
-          ? { path: "hello.txt", expectedRevision: previousRead.revision, oldText: "Smith", newText: "the team" } : projectRootId
-          ? { rootId: projectRootId, path: "pending.txt", text: "old approval", expectedRevision: null } : write
+          ? { path: "hello.txt", expectedRevision: previousRead.revision, oldText: "Smith", newText: "the team" } : projectMountId
+          ? { mountId: projectMountId, path: "pending.txt", text: "old approval", expectedRevision: null } : write
           ? { path: "hello.txt", text: "Hello from Smith", expectedRevision: null } : { path: "hello.txt" }
         emit({ tool_calls: [{ index: 0, id: crypto.randomUUID(), type: "function",
           function: { name: available ? name : "expand_tool", arguments: JSON.stringify(args) } }] })
@@ -217,7 +217,25 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
         const file = path.slice("/smith-web/".length) || "index.html"
         const data = await readFile(new URL(file, dist))
         res.setHeader("Content-Type", mime[extname(file)] ?? "application/octet-stream")
-        res.end(data)
+        // Inject the permission fixture before the bundle reopens the real IndexedDB handles.
+        if (file === "index.html") {
+          const fixture = `<script>
+            if (sessionStorage.getItem("test-directory-permission") === "prompt") {
+              const proto = FileSystemHandle.prototype;
+              const query = proto.queryPermission, request = proto.requestPermission;
+              proto.queryPermission = function(options) {
+                if (this.name === "Project" && sessionStorage.getItem("test-directory-permission") === "prompt")
+                  return Promise.resolve("prompt");
+                return query.call(this, options);
+              };
+              proto.requestPermission = function(options) {
+                if (this.name === "Project") sessionStorage.setItem("test-directory-permission", "requested");
+                return request.call(this, options);
+              };
+            }
+          </script>`
+          res.end(data.toString().replace("<head>", "<head>" + fixture))
+        } else res.end(data)
       } else { res.writeHead(404).end() }
     } catch { res.writeHead(404).end() }
   })

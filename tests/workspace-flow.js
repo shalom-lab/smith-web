@@ -106,16 +106,39 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
     await reload()
     await until(() => button("管理当前对话") && currentId() === id, "Bound chat failed to reopen")
   }
+  frame.contentWindow.sessionStorage.setItem("test-directory-permission", "prompt")
   await restore(idA)
+  await until(() => button("重新连接文件夹")?.innerText.includes("重新连接"), "Restored directory skipped its permission check")
+  expect(frame.contentWindow.sessionStorage.getItem("test-directory-permission") === "prompt", "Reopen requested permission without a click")
+  await click("重新连接文件夹")
+  await until(() => frame.contentWindow.sessionStorage.getItem("test-directory-permission") === "requested", "Reconnect never requested access")
+  frame.contentWindow.sessionStorage.removeItem("test-directory-permission")
   await until(() => button("chapters") && button("批准执行"), "Restored approval lost its original workspace")
   expect(!button("draft.md"), "Unapproved file already exists in A")
   await click("批准执行")
   await until(() => contains("已写入 draft.md") && button("draft.md") && !button("停止生成"), "Approved write did not reach A")
   expect(await readText(a, "draft.md") === "Only project A", "Project A was not updated on disk")
   expect(await readText(b, "draft.md") === "original B", "Approval wrote to project B")
+  await click("管理工作区")
+  const panel = () => elements("dialog[open]").find(el => el.querySelector('input[aria-label="工作区名称"]') || el.querySelector("h2")?.textContent === "管理工作区")
+  const field = () => panel()?.querySelector('input[aria-label="工作区名称"]')
+  setValue(await until(field, "Missing workspace record"), "笔记资料库")
+  await click("保存工作区名称")
+  await until(() => panel()?.querySelector("option:checked")?.textContent.includes("笔记资料库"), "Rename did not update the record list")
+  const workspaceA = panel().querySelector("select").value
+  await click("移除工作区")
+  await click("确认移除工作区")
+  await until(() => contains("工作区仍被对话使用"), "Removed a workspace still bound to a chat")
+  panel().querySelector(".sw-panel-close").click()
   await click("返回浏览器工作区")
   await until(() => !button("管理当前对话") && contains("工作区里还没有文件"), "Browser virtual workspace did not recover")
   expect(!button("draft.md") && !button("chapters"), "Native files leaked into virtual storage")
+
+  // Keep the saved handle but remove its physical target before reloading the application.
+  await (await root.getDirectoryHandle("tree-b")).removeEntry("Project", { recursive: true })
+  await restore(idB)
+  await until(() => button("重新连接文件夹")?.innerText.includes("重新连接"), "A missing directory was reported as connected")
+  expect(!button("draft.md"), "A missing binding opened a different workspace")
 
   for (const id of [idA, idB]) {
     await restore(id)
@@ -125,5 +148,15 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
     await until(() => !button("管理当前对话"), "Fixture chat remained selected after deletion")
   }
   await until(() => contains("工作区里还没有文件"), "Virtual workspace was not selected after cleanup")
+  await click("管理工作区")
+  const select = await until(() => panel()?.querySelector("select:has(option[value='" + workspaceA + "'])"), "Saved workspace disappeared after reload")
+  select.value = workspaceA
+  select.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }))
+  await until(() => field()?.value === "笔记资料库", "Rename did not survive reload")
+  await click("移除工作区")
+  await click("确认移除工作区")
+  await until(() => !select.querySelector("option[value='" + workspaceA + "']"), "Unused workspace was not removed")
+  expect(await readText(a, "draft.md") === "Only project A", "Removing the record deleted a file")
+  panel().querySelector(".sw-panel-close").click()
   await click("收起工作区")
 }

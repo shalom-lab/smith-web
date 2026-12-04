@@ -1,37 +1,33 @@
-import { failure, type Project, type ProjectManager, type Result } from "smith-agent-harness"
+import { type ToolScope, type WorkspaceMount, type Result } from "smith-agent-harness"
+import type { ProjectManager } from "smith-agent-harness/interfaces"
 import type { WebWorkspace, WebWorkspaces } from "./workspaces"
 
 /** The editor and the Agent both authorize IO against the same persisted project. */
 export class ProjectWorkspaces {
-  private readonly views = new Map<string, { workspace: WebWorkspace; mount: WebWorkspace; signature: string }>()
+  private readonly views = new Map<string, { workspace: WebWorkspace; physical: WebWorkspace; signature: string }>()
 
-  constructor(private readonly projects: ProjectManager, private readonly workspaces: WebWorkspaces) {}
+  constructor(private readonly workspaces: WebWorkspaces) {}
 
-  for(project: Project, rootId = project.primaryRootId): WebWorkspace {
-    const root = project.roots.find(item => item.id === rootId)
-    if (!root) throw new Error("项目中找不到这个目录")
-    const mount = this.workspaces.for(root.workspaceId)
-    const id = JSON.stringify([project.id, rootId])
-    const signature = JSON.stringify([project.version, root.label, project.archived])
+  for(scope: ToolScope, mount: WorkspaceMount, accessManager: Pick<ProjectManager, "withMount">): WebWorkspace {
+    const mountId = mount.id
+    const physical = this.workspaces.for(mount.workspaceId)
+    const id = JSON.stringify([scope.id, mountId])
+    const signature = JSON.stringify([scope, mount.label, mount.mode])
     const previous = this.views.get(id)
-    if (previous?.signature === signature && previous.mount === mount) return previous.workspace
-    const scope = { id: project.id, version: project.version }
+    if (previous?.signature === signature && previous.physical === physical) return previous.workspace
     const guarded = <T>(access: "read" | "write", work: (bound: WebWorkspace) => Promise<Result<T>>) =>
-      this.projects.withRoot(scope, rootId, access, current => work(this.workspaces.for(current.workspaceId)))
-    const listDirectory: WebWorkspace["listDirectory"] = (dir, signal) =>
-      guarded("read", bound => bound.listDirectory(dir, signal))
+      accessManager.withMount(scope, mountId, access, current => work(this.workspaces.for(current.workspaceId)))
     const workspace: WebWorkspace = {
-      id, kind: mount.kind, connected: mount.connected, name: root.label, listDirectory,
+      id, kind: physical.kind, get connected() { return physical.connected }, name: mount.label,
       files: {
-        listDirectory,
+        listDirectory: (dir, signal) => guarded("read", bound => bound.files.listDirectory(dir, signal)),
         readText: (path, signal) => guarded("read", bound => bound.files.readText(path, signal)),
         writeText: (path, text, revision, signal) => guarded("write", bound => bound.files.writeText(path, text, revision, signal))
       },
       manage: action => guarded("write", bound => bound.manage(action)),
-      requestAccess: () => project.archived ? Promise.resolve(failure("项目已归档", 403))
-        : mount.requestAccess(root.mode === "read-only" ? "read" : "readwrite")
+      requestAccess: () => physical.requestAccess(mount.mode === "read-only" ? "read" : "readwrite")
     }
-    this.views.set(id, { workspace, mount, signature })
+    this.views.set(id, { workspace, physical, signature })
     return workspace
   }
 }

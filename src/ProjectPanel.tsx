@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react"
-import type { Project, ProjectRoot } from "smith-agent-harness"
+import type { Project, ProjectWorkspace } from "smith-agent-harness"
 import { Icon } from "./Icons"
 import { Drawer } from "./Panels"
 import type { WebHost } from "./host"
@@ -12,28 +12,28 @@ interface Props {
   onChange(created?: Project): Promise<void>
 }
 
-interface RootEditorProps {
-  root: ProjectRoot
+interface ProjectWorkspaceEditorProps {
+  mount: ProjectWorkspace
   primary: boolean
-  save: (label: string, mode: ProjectRoot["mode"]) => void
+  save: (label: string, mode: ProjectWorkspace["mode"]) => void
   detach: () => void
 }
 
-function RootEditor({ root, primary, save, detach }: RootEditorProps) {
-  const [label, setLabel] = useState(root.label)
-  const [mode, setMode] = useState(root.mode)
+function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspaceEditorProps) {
+  const [label, setLabel] = useState(mount.label)
+  const [mode, setMode] = useState(mount.mode)
   const [confirm, setConfirm] = useState(false)
-  const changed = label.trim() !== root.label || mode !== root.mode
+  const changed = label.trim() !== mount.label || mode !== mount.mode
   return <form className="project-root" onSubmit={event => { event.preventDefault(); save(label.trim(), mode) }}>
     <div className="project-root-heading"><Icon name="folder" size={16}/><strong>{primary ? "主目录" : "附加目录"}</strong>
       {!primary && <button type="button" className="sw-link" onClick={() => setConfirm(true)}>移除目录</button>}
     </div>
     <label className="sw-field">目录名称<input required value={label} onChange={event => setLabel(event.target.value)}/></label>
     {primary ? <small>可读写 · 文件工具默认使用此目录</small> :
-      <label className="sw-field">目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectRoot["mode"])}>
+      <label className="sw-field">目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectWorkspace["mode"])}>
         <option value="read-only">只读</option><option value="read-write">可读写</option></select></label>}
     {changed && <button className="sw-primary" type="submit" disabled={!label.trim()}>保存目录设置</button>}
-    {confirm && <div className="sw-confirm"><p>从项目移除「{root.label}」？文件仍保存在原位置。</p>
+    {confirm && <div className="sw-confirm"><p>从项目移除「{mount.label}」？文件仍保存在原位置。</p>
       <button type="button" className="sw-secondary" onClick={() => setConfirm(false)}>取消</button>
       <button type="button" className="sw-danger" onClick={detach}>确认移除目录</button></div>}
   </form>
@@ -42,7 +42,7 @@ function RootEditor({ root, primary, save, detach }: RootEditorProps) {
 export function ProjectPanel({ host, project, onChange, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
   const [primary, setPrimary] = useState("opfs")
-  const [mode, setMode] = useState<ProjectRoot["mode"]>("read-only")
+  const [mode, setMode] = useState<ProjectWorkspace["mode"]>("read-only")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [archive, setArchive] = useState(false)
@@ -81,17 +81,17 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
       </form>
       {project && <>
         <section className="project-roots"><h3>项目目录</h3>
-          {project.roots.map(root => <RootEditor key={JSON.stringify([root.id, root.label, root.mode])} root={root}
-            primary={root.id === project.primaryRootId}
-            save={(label, access) => void apply(async () => unwrap(await host.projects.updateRoot(project.id, root.id,
-              { ...(label !== root.label && { label }), ...(access !== root.mode && { mode: access }) })))}
-            detach={() => void apply(async () => unwrap(await host.projects.detach(project.id, root.id)))}/>)}
+          {project.workspaces.map(mount => <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
+            primary={mount.id === project.workspaces[0].id}
+            save={(label, access) => void apply(async () => unwrap(await host.projects.updateMount(project.id, mount.id,
+              { ...(label !== mount.label && { label }), ...(access !== mount.mode && { mode: access }) })))}
+            detach={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}/>)}
           {host.canPickWorkspace && <div className="project-attach">
-            <label className="sw-field">新目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectRoot["mode"])}>
+            <label className="sw-field">新目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectWorkspace["mode"])}>
               <option value="read-only">只读</option><option value="read-write">可读写</option></select></label>
             <button type="button" className="sw-secondary" onClick={() => void apply(async () => {
               const folder = unwrap(await host.pickWorkspace(mode === "read-only" ? "read" : "readwrite"))
-              if (folder) return unwrap(await host.attachRoot(project.id, folder, mode))
+              if (folder) return unwrap(await host.attachWorkspace(project.id, folder, mode))
             })}><Icon name="plus" size={16}/>添加本地目录</button>
           </div>}
         </section>

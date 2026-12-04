@@ -1,20 +1,15 @@
 import { applyFileAction, type FileAction } from "./file-actions"
-import { BrowserDirectoryWorkspaceFiles, emitSafely, failure, success, withWorkspaceEvents,
-  type EventSink, type Result, type SessionOwnership, type WorkspaceEntry, type WorkspaceFiles } from "smith-agent-harness"
+import { BrowserDirectoryWorkspaceFiles, WorkspaceManager, emitSafely, failure, success, withWorkspaceEvents,
+  type EventSink, type Result, type SessionOwnership, type Workspace, type WorkspaceDirectoryListing, type WorkspaceFiles, type WorkspaceRecord } from "smith-agent-harness"
 
-type DirectoryHandle = FileSystemDirectoryHandle & {
-  requestPermission(options: { mode: "read" | "readwrite" }): Promise<PermissionState>
-}
+import { BrowserWorkspaceStore, type DirectoryHandle, type Binding } from "./workspace-store"
 type PickerWindow = Window & { showDirectoryPicker?(options: { mode: "read" | "readwrite"; id: string }): Promise<DirectoryHandle> }
-type DirectoryStore = { id: string; handle: DirectoryHandle }
 
-export interface WebWorkspace {
-  readonly id: string
-  readonly name: string
+
+export interface WebWorkspace extends Workspace {
+  name: string
   readonly kind: "opfs" | "directory"
-  readonly connected: boolean
-  readonly files: WorkspaceFiles
-  listDirectory(directory: string, signal: AbortSignal): Promise<Result<WorkspaceEntry[]>>
+  readonly files: WorkspaceFiles & WorkspaceDirectoryListing
   manage(action: FileAction): Promise<Result<void>>
   requestAccess(mode?: "read" | "readwrite"): Promise<Result<void>>
 }
@@ -25,45 +20,96 @@ function errorResult(error: unknown) {
     error instanceof DOMException && ["SecurityError", "NotAllowedError"].includes(error.name) ? 403 : 1)
 }
 
-// Native handles use structured cloning. The ordinary Smith storage contract accepts only JSON.
-function handlesDatabase(name: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore("directories", { keyPath: "id" })
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => resolve(request.result)
-  })
-}
+class BrowserWorkspaceManager extends WorkspaceManager<Binding> {
+  constructor(store: BrowserWorkspaceStore, private readonly dbName: string, private readonly owner: SessionOwnership,
+    private readonly checkUnused: (id: string) => Promise<Result<void>>,
+    private readonly changed: (id: string, name: string | null) => void) { super(store) }
 
-function transaction<T>(db: IDBDatabase, mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>) {
-  return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction("directories", mode)
-    const request = operation(tx.objectStore("directories"))
-    tx.oncomplete = () => resolve(request.result)
-    tx.onabort = () => reject(tx.error ?? request.error ?? new Error("工作区目录索引事务已中断"))
-  })
+  override async add(record: WorkspaceRecord<Binding>) {
+    const result = await super.add(record)
+    if (result.ok) this.changed(record.id, record.name.trim())
+    return result
+  }
+
+  override async update(id: string, patch: { name: string }) {
+    const result = await super.update(id, patch)
+    if (result.ok) this.changed(id, patch.name.trim())
+    return result
+  }
+
+  override delete(id: string) {
+    return this.owner.runExclusive<void>("workspace-binding:" + id, async () =>
+      await navigator.locks.request(JSON.stringify([this.dbName, "draft-workspace", id]), { ifAvailable: true }, async lock => {
+        if (!lock) return failure("工作区正在用于草稿", 409)
+        const unused = await this.checkUnused(id)
+        if (!unused.ok) return unused
+        const result = await super.delete(id)
+        if (result.ok) this.changed(id, null)
+        return result
+      }))
+  }
 }
 
 export class WebWorkspaces {
   readonly canPick = typeof (window as PickerWindow).showDirectoryPicker === "function"
-  private readonly known = new Map<string, WebWorkspace>()
-  private db?: Promise<IDBDatabase>
+  private readonly workspaces = new Map<string, WebWorkspace>()
+  private readonly database: BrowserWorkspaceStore
+  private readonly manager: BrowserWorkspaceManager
+  get records(): WorkspaceManager<Binding> { return this.manager }
+
   private closed = false
   private releaseScratch?: () => void
   private readonly changes?: BroadcastChannel
 
   constructor(private readonly dbName: string, private readonly owner: SessionOwnership,
-    private readonly events: EventSink) {
+    private readonly events: EventSink, checkUnused: (id: string) => Promise<Result<void>>) {
+    this.database = new BrowserWorkspaceStore(dbName)
+    this.manager = new BrowserWorkspaceManager(this.database, dbName, owner, checkUnused, (id, name) => {
+      this.recordChanged(id, name)
+      this.changes?.postMessage({ workspaceId: id, name })
+    })
     if (typeof BroadcastChannel === "function") {
       this.changes = new BroadcastChannel(dbName + "-workspace-files")
       this.changes.onmessage = ({ data }: MessageEvent<unknown>) => {
-        if (typeof data === "string" && this.known.get(data)?.connected)
+        if (data && typeof data === "object" && "workspaceId" in data && typeof data.workspaceId === "string"
+          && "name" in data && (data.name === null || typeof data.name === "string"))
+          this.recordChanged(data.workspaceId, data.name)
+        if (typeof data === "string" && this.workspaces.get(data)?.connected)
           emitSafely(events, { type: "workspace_files_changed", workspaceId: data, detail: "工作区文件已更新" })
       }
     }
   }
 
-  private observe(files: WorkspaceFiles, id: string) {
+  private recordChanged(id: string, name: string | null) {
+    const cached = this.workspaces.get(id)
+    if (name === null) this.workspaces.delete(id)
+    else if (cached) cached.name = name
+    emitSafely(this.events, { type: "workspaces_changed", workspaceId: id, detail: "工作区记录已更新" })
+  }
+
+  private async openDirectory(id: string): Promise<Result<WebWorkspace>> {
+    const record = await this.records.get(id)
+    if (!record.ok) return record
+    if (!record.data) return failure("工作区不存在", 404)
+    const { name, binding } = record.data
+    try {
+      const workspace = binding ? await this.directoryWorkspace(id, name, binding)
+        : this.opfsWorkspace(id, name, await this.browserRoot(id, false))
+      this.workspaces.set(id, workspace)
+      return success(workspace)
+    } catch (error) { return errorResult(error) }
+  }
+
+  /** Binding a new chat/project and deleting that same workspace must be serialized across tabs. */
+  withConnected<T>(id: string, attach: (workspace: WebWorkspace) => Promise<Result<T>>) {
+    return this.owner.runExclusive("workspace-binding:" + id, async () => {
+      const workspace = await this.openDirectory(id)
+      if (!workspace.ok) return workspace
+      return workspace.data.connected ? attach(workspace.data) : unavailable()
+    })
+  }
+
+  private observe(files: WebWorkspace["files"], id: string) {
     return withWorkspaceEvents(files, id, { emit: event => {
       emitSafely(this.events, event)
       this.changes?.postMessage(id)
@@ -87,7 +133,7 @@ export class WebWorkspaces {
   /** Duplicated tabs can copy sessionStorage. Keep one live editor for each unclaimed draft. */
   async leaseScratch(saved?: string): Promise<string> {
     this.releaseScratch?.()
-    let id = saved && this.isPrivateDraft(saved) ? saved : this.newScratchId()
+    let id = saved && this.isScratchId(saved) ? saved : this.newScratchId()
     while (!this.closed) {
       const candidate = id
       const available = await new Promise<boolean>((resolve, reject) => {
@@ -96,34 +142,40 @@ export class WebWorkspaces {
           return new Promise<void>(release => { this.releaseScratch = release; resolve(true) })
         }).catch(reject)
       })
-      if (available) return candidate
+      if (available) {
+        // Check after acquiring the lease so reopening a stale tab cannot revive a deleted workspace.
+        if (candidate === saved) {
+          const current = await this.records.get(candidate)
+          if (!current.ok) throw new Error(current.msg)
+          if (!current.data) { this.releaseScratch?.(); id = this.newScratchId(); continue }
+        }
+        const opened = await this.ensureBrowserWorkspace(candidate)
+        if (!opened.ok) throw new Error(opened.msg)
+        return candidate
+      }
       id = this.newScratchId()
     }
     throw new Error("工作区已关闭")
   }
 
-  isPrivateDraft(id: string) {
+  private isScratchId(id: string) {
     return /^opfs-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
   }
 
-  private opfsWorkspace(id: string): WebWorkspace {
-    const open = async () => {
-      if (!navigator.storage?.getDirectory) throw new Error("此浏览器无法使用 OPFS 私有工作区")
-      const origin = await navigator.storage.getDirectory()
-      const workspaces = await origin.getDirectoryHandle(this.dbName + "-workspaces", { create: true })
-      const root = await workspaces.getDirectoryHandle(id, { create: true })
-      return { root, files: new BrowserDirectoryWorkspaceFiles(root, id, this.owner) }
+  private async browserRoot(id: string, create: boolean) {
+    if (!navigator.storage?.getDirectory) throw new Error("此浏览器无法使用 OPFS 私有工作区")
+    const origin = await navigator.storage.getDirectory()
+    const workspaces = await origin.getDirectoryHandle(this.dbName + "-workspaces", { create })
+    return workspaces.getDirectoryHandle(id, { create })
+  }
+
+  private opfsWorkspace(id: string, name: string, root: FileSystemDirectoryHandle): WebWorkspace {
+    const mount = { root, files: new BrowserDirectoryWorkspaceFiles(root, id, this.owner) }
+    async function use<T>(work: (opened: typeof mount) => Promise<Result<T>>): Promise<Result<T>> {
+      try { return await work(mount) } catch (error) { return errorResult(error) }
     }
-    let opened: ReturnType<typeof open> | undefined
-    async function use<T>(work: (mount: Awaited<ReturnType<typeof open>>) => Promise<Result<T>>): Promise<Result<T>> {
-      try {
-        opened ??= open().catch(error => { opened = undefined; throw error })
-        return await work(await opened)
-      } catch (error) { return errorResult(error) }
-    }
-    const listDirectory: WebWorkspace["listDirectory"] = (dir, signal) => use(m => m.files.listDirectory(dir, signal))
     const files = this.observe({
-      listDirectory,
+      listDirectory: (dir, signal) => use(m => m.files.listDirectory(dir, signal)),
       readText: (path, signal) => use(m => m.files.readText(path, signal)),
       writeText: (path, text, revision, signal) => use(async ({ root, files }) => {
         if (typeof globalThis.FileSystemFileHandle?.prototype.createWritable !== "function")
@@ -139,77 +191,85 @@ export class WebWorkspaces {
         return files.writeText(path, text, revision, signal)
       })
     }, id)
-    return { id, name: "浏览器工作区", kind: "opfs", connected: true, files, listDirectory,
+    return { id, name, kind: "opfs", connected: true, files,
       manage: action => use(m => this.manage(m.root, id, action)),
       requestAccess: () => use(async () => success(undefined)) }
-  }
-
-  private database() {
-    if (this.closed) throw new Error("工作区已关闭")
-    return this.db ??= handlesDatabase(this.dbName + "-directory-handles").catch(error => {
-      this.db = undefined
-      throw error
-    })
   }
 
   close() {
     this.closed = true
     this.releaseScratch?.()
     this.changes?.close()
-    void this.db?.then(db => db.close(), () => {})
-    this.known.clear()
+    this.database.close()
+    this.workspaces.clear()
   }
 
-  private remember({ id, handle }: DirectoryStore): WebWorkspace {
-    const existing = this.known.get(id)
-    if (existing?.connected) return existing
-    if (!id.startsWith("directory-") || handle?.kind !== "directory" || typeof handle.getFileHandle !== "function")
-      throw new Error("保存的目录句柄无效")
+  private async directoryWorkspace(id: string, name: string, handle: DirectoryHandle): Promise<WebWorkspace> {
+    async function readable() {
+      try {
+        if (await handle.queryPermission({ mode: "read" }) !== "granted") return false
+        // Check the directory still exists, without enumerating the whole tree.
+        const entries = handle.values()
+        try { await entries.next(); return true }
+        finally { await entries.return?.() }
+      } catch { return false }
+    }
+    let connected = await readable()
     const files = new BrowserDirectoryWorkspaceFiles(handle, id, this.owner)
-    const mount: WebWorkspace = { id, name: handle.name, kind: "directory", connected: true, files: this.observe(files, id),
-      listDirectory: (dir, signal) => files.listDirectory(dir, signal),
+    const mount: WebWorkspace = { id, name, kind: "directory", get connected() { return connected }, files: this.observe(files, id),
       manage: action => this.manage(handle, id, action),
       async requestAccess(mode = "readwrite") {
         try {
-          if (await handle.requestPermission({ mode }) === "granted") return success(undefined)
+          const permission = await handle.requestPermission({ mode })
+          connected = await readable()
+          if (permission === "granted") return connected ? success(undefined) : unavailable()
           return failure("尚未获得所需的目录权限", 403)
         } catch (error) { return errorResult(error) }
       } }
-    this.known.set(id, mount)
     return mount
   }
 
-  isBound(id: string) {
-    return !id.startsWith("directory-") || this.known.get(id)?.connected === true
-  }
-
   for(id: string): WebWorkspace {
-    const existing = this.known.get(id)
+    const existing = this.workspaces.get(id)
     if (existing) return existing
-    if (!id.startsWith("directory-")) {
-      const workspace = this.opfsWorkspace(id)
-      this.known.set(id, workspace)
-      return workspace
-    }
+    const native = id.startsWith("directory-")
     const files = { readText: async () => unavailable(), writeText: async () => unavailable(), listDirectory: async () => unavailable() }
-    const disconnected: WebWorkspace = { id, kind: "directory", name: "未连接的本地文件夹", connected: false, files,
-      listDirectory: files.listDirectory, manage: async () => unavailable(), requestAccess: async () => unavailable() }
-    this.known.set(id, disconnected)
+    const disconnected: WebWorkspace = { id, kind: native ? "directory" : "opfs", name: native ? "未连接的本地文件夹" : "浏览器工作区不可用", connected: false, files,
+      manage: async () => unavailable(), requestAccess: async () => unavailable() }
+    this.workspaces.set(id, disconnected)
     return disconnected
   }
 
-  async load(ids: readonly (string | undefined)[]) {
-    const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.isBound(id))
-    if (!missing.length) return
+  filesFor(id: string): WebWorkspace["files"] {
+    const use = async <T>(run: (ws: WebWorkspace) => Promise<Result<T>>) => {
+      const cached = this.workspaces.get(id)
+      if (cached?.connected) return run(cached)
+      const result = await this.openDirectory(id)
+      return result.ok ? run(result.data) : result
+    }
+    return {
+      listDirectory: (dir, signal) => use(ws => ws.files.listDirectory(dir, signal)),
+      readText: (path, signal) => use(ws => ws.files.readText(path, signal)),
+      writeText: (path, text, revision, signal) => use(ws => ws.files.writeText(path, text, revision, signal))
+    }
+  }
+
+  /** Reopen a known session/project binding. Older OPFS workspaces predate the registry. */
+  async ensureBrowserWorkspace(id: string, create = true): Promise<Result<WebWorkspace>> {
+    const result = await this.openDirectory(id)
+    if (result.ok || result.code !== 404 || id.startsWith("directory-")) return result
+    try { await this.browserRoot(id, create) } catch (error) { return errorResult(error) }
+    const registered = await this.records.add({ id, name: "浏览器工作区", binding: null })
+    if (!registered.ok && registered.code !== 409) return registered
+    return this.openDirectory(id)
+  }
+
+  async load(ids: readonly (string | undefined)[], legacySessionRoots?: ReadonlySet<string>) {
+    const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.workspaces.get(id)?.connected)
     await Promise.all(missing.map(async id => {
-      try {
-        const record: DirectoryStore | undefined = await transaction(await this.database(), "readonly", store => store.get(id))
-        if (record?.id === id) this.remember(record)
-      } catch {
-        // A directory handle may be missing or unreadable while the transcript and other workspaces are valid.
-        // Its original binding stays unavailable and the next directory refresh may retry.
-      }
-      this.for(id)
+      // Only callers restoring durable session/project references may adopt a pre-registry OPFS directory.
+      await this.owner.runExclusive("workspace-binding:" + id,
+        () => this.ensureBrowserWorkspace(id, legacySessionRoots?.has(id) === true))
     }))
   }
 
@@ -220,21 +280,21 @@ export class WebWorkspaces {
       // Keep the picker in the originating button's user activation.
       const handle = await picker.call(window, { mode, id: "smith-project" })
       return await this.owner.runExclusive("smith:web:mount-directory", async () => {
-        const db = await this.database()
-        const entries: DirectoryStore[] = await transaction(db, "readonly", store => store.getAll())
-        for (const entry of entries) {
-          if (entry.handle?.kind !== "directory") continue
+        const entries = await this.database.list()
+        if (!entries.ok) return entries
+        for (const entry of entries.data) {
+          if (!entry.binding) continue
           let same: boolean
-          try { same = await handle.isSameEntry(entry.handle) }
+          try { same = await handle.isSameEntry(entry.binding) }
           catch (error) {
             if (error instanceof DOMException && error.name === "NotFoundError") continue
             throw error
           }
-          if (same) return success(this.remember({ id: entry.id, handle }))
+          if (same) return this.openDirectory(entry.id)
         }
-        const entry = { id: "directory-" + crypto.randomUUID(), handle }
-        await transaction(db, "readwrite", store => store.add(entry))
-        return success(this.remember(entry))
+        const id = "directory-" + crypto.randomUUID()
+        const added = await this.records.add({ id, name: handle.name, binding: handle })
+        return added.ok ? this.openDirectory(id) : added
       })
     } catch (error) {
       return error instanceof DOMException && error.name === "AbortError" ? success(null) : errorResult(error)

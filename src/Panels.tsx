@@ -3,7 +3,7 @@ import { HtmlPreview, Markdown, previewType } from "./Preview"
 import type { FileAction } from "./file-actions"
 import type { WorkspaceEntry } from "smith-agent-harness"
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { MAX_WORKSPACE_BYTES, OPENAI_COMPATIBLE_PRESETS, OPENAI_PROTOCOLS, type OpenAIProtocol, type Project, type ProjectRoot, type Result } from "smith-agent-harness"
+import { MAX_WORKSPACE_BYTES, OPENAI_COMPATIBLE_PRESETS, OPENAI_PROTOCOLS, type OpenAIProtocol, type Project, type ProjectWorkspace, type Result } from "smith-agent-harness"
 import { Icon, type IconName } from "./Icons"
 import type { WebHost } from "./host"
 import { ProviderModelPicker } from "./ProviderModelPicker"
@@ -222,8 +222,9 @@ interface FilesProps extends PanelProps {
   docked: boolean
   workspace: Workspace
   project?: Project
-  root?: ProjectRoot
-  onSelectRoot: (id: string) => void
+  mounts: ProjectWorkspace[]
+  mount?: ProjectWorkspace
+  onSelectMount: (id: string) => void
   drafts: Map<string, FileDraft>
   switching: boolean
   onOpenDirectory: () => Promise<void>
@@ -232,7 +233,7 @@ interface FilesProps extends PanelProps {
 const isDirty = (draft: FileDraft | null) => draft && (draft.text !== draft.savedText || draft.conflict === "missing" ||
   (draft.revision === null && Boolean(draft.path)))
 
-export function FilesPanel({ host, workspace, project, root, onSelectRoot, drafts, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMount, drafts, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const [selection, select] = useState<WorkspaceEntry | null>(null)
   const [expanded, setExpanded] = useState(new Set<string>())
   const [treeVersion, setTreeVersion] = useState(0)
@@ -254,9 +255,9 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
   const scope = useRef<AbortController | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const pathField = useRef<HTMLInputElement>(null)
-  const physicalId = root?.workspaceId ?? workspace.id
+  const physicalId = mount?.workspaceId ?? workspace.id
   const native = workspace.kind === "directory"
-  const readonly = root?.mode === "read-only"
+  const readonly = mount?.mode === "read-only"
   const refresh = useCallback(() => setTreeVersion(v => v + 1), [])
   useEffect(() => {
     const controller = new AbortController()
@@ -346,7 +347,7 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
       const signal = scope.current!.signal
       setBusy(true)
       try {
-        const siblings = await workspace.listDirectory(parentOf(path), signal)
+        const siblings = await workspace.files.listDirectory(parentOf(path), signal)
         if (signal.aborted) return
         if (!siblings.ok) { setError(siblings.msg); return }
         const taken = new Set(siblings.data.map(item => item.path))
@@ -449,12 +450,12 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
       trigger?.focus()
     })
   }
-  const location = native ? readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"
+  const location = native ? !workspace.connected ? "本地文件夹 · 待连接" : readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"
   const sourceBar = <div className="sw-workspace-source">
-    {project && root ? <select aria-label="项目目录" title={root.label + " · " + location} value={root.id} disabled={busy || switching}
-      onChange={event => onSelectRoot(event.target.value)}>{project.roots.map(item => <option key={item.id} value={item.id}>
-        {item.label}{project.roots.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
-        {item.id === project.primaryRootId ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+    {(project || mounts.length > 1) && mount ? <select aria-label="项目目录" title={mount.label + " · " + location} value={mount.id} disabled={busy || switching}
+      onChange={event => onSelectMount(event.target.value)}>{mounts.map(item => <option key={item.id} value={item.id}>
+        {item.label}{mounts.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
+        {item.id === mounts[0].id ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
       </option>)}</select> : <span title={workspace.name + " · " + location}>{workspace.name}</span>}
     {!project && host.canPickWorkspace && <button type="button" disabled={busy || switching} aria-label="打开本地文件夹"
       title="打开本地文件夹并新建对话" onClick={() => void connect(onOpenDirectory)}><Icon name="folder" size={13}/>打开目录</button>}
@@ -463,7 +464,7 @@ export function FilesPanel({ host, workspace, project, root, onSelectRoot, draft
         const result = await workspace.requestAccess()
         if (!result.ok) throw new Error(result.msg)
         setNotice("已连接文件夹。"); refresh()
-      })}><Icon name="refresh" size={14}/></button>}
+      })}><Icon name="refresh" size={14}/>{!workspace.connected && "重新连接"}</button>}
     {native && !project && <button type="button" disabled={busy || switching} aria-label="返回浏览器工作区" title="返回浏览器工作区"
       onClick={onBrowserWorkspace}><Icon name="browser" size={14}/></button>}
     {fileHidden && draft && isDirty(draft) && actionButton("继续编辑草稿", "pen", () => setFileHidden(false))}

@@ -1,9 +1,9 @@
 import {
-  BrowserOwnership, ChatSessionManager, DiagnosticLogger, EventBus, IndexedDBStorage,
+  BrowserOwnership, SessionManager, DiagnosticLogger, EventBus, IndexedDBStorage,
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
-  StoredSessions, registerDiagnosticsTool, registerFileTools, registerHistoryTools, registerNoteTools,
-  registerPlanTool, registerProjectFileTools, registerPromptPresetTools, registerStatusTool, failure, success,
-  type Grant, type ModelBinding, type InputRoute, type Project, type ProjectRootMode, type Result, type SmithOptions
+  StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
+  registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
+  type WorkspaceMount, type ToolScope, type Grant, type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { demoAdapter } from "./demo-adapter"
 import { WebWorkspaces, type WebWorkspace } from "./workspaces"
@@ -14,7 +14,6 @@ export type { WebProvider, WebSettings, WebSettingsInput } from "./model-setting
 const prompt = "你是 Smith，一个运行在浏览器工作区的助手。使用用户的语言作答。按需发现工具；只有工具返回成功后才报告操作完成。"
 const selectedKey = "smith-web-selected-session"
 const databaseName = "smith-web"
-type ChatLocation = { workspaceId?: string; projectId?: string }
 const encoder = new TextEncoder()
 // Conservative UTF-8 byte budget for compatible endpoints with different tokenizers.
 const budget: ModelBinding["budget"] = {
@@ -49,10 +48,20 @@ export async function openWebHost() {
   const events = new EventBus()
   const owner = new BrowserOwnership(databaseName)
   const models = new BrowserModelSettings(localStorage, store, owner, events)
-  const workspaces = new WebWorkspaces(databaseName, owner, events)
-  const projects = new ProjectManager(store, owner, events)
-  const projectViews = new ProjectWorkspaces(projects, workspaces)
-  const runtimes = new Map<string | WebWorkspace, Smith>()
+  const projects = new ProjectManager(new StoredProjects(store, owner), events)
+  const directory = new StoredSessionDirectory(store, owner)
+  const workspaces = new WebWorkspaces(databaseName, owner, events, async id => {
+    const sessions = await directory.read()
+    if (!sessions.ok) return sessions
+    if (sessions.data.some(row => row.workspaces.some(mount => mount.workspaceId === id)))
+      return failure("工作区仍被对话使用", 409)
+    const all = await projects.list(true)
+    if (!all.ok) return all
+    const project = all.data.find(p => p.workspaces.some(m => m.workspaceId === id))
+    return project ? failure("工作区仍被项目「" + project.name + "」使用", 409) : success(undefined)
+  })
+  const projectViews = new ProjectWorkspaces(workspaces)
+  const runtimes = new Map<string, Smith>()
   const logs = new StoredLogs(store, owner)
   const detachLogger = attachLogger(events, new DiagnosticLogger(logs))
   try {
@@ -61,8 +70,7 @@ export async function openWebHost() {
     const notes = new SessionNotes(store, owner, events)
     const plans = new PlanStore(store, owner)
     const presets = new PromptManager(store, owner, events, "user")
-    const chats = new ChatSessionManager(store, sessions, undefined, [plans, notes], events, projects)
-    const sessionLocations = new Map<string, ChatLocation>()
+    const chats = new SessionManager(directory, sessions, undefined, [plans, notes], events, projects)
     const common: SmithOptions = {
       events, sessions,
       currentModel: () => {
@@ -86,103 +94,76 @@ export async function openWebHost() {
         }
       }
     }
-    function smithFor(location: ChatLocation) {
-      const { projectId } = location
-      if (!projectId && !location.workspaceId) throw new Error("尚未选择工作区")
-      const key = projectId ?? workspaces.for(location.workspaceId!)
-      const existing = runtimes.get(key)
+    function smithFor(sessionId: string) {
+      const existing = runtimes.get(sessionId)
       if (existing) return existing
       const smith = new Smith(common)
       const { registry } = smith
-      if (typeof key === "string") {
-        unwrap(registerProjectFileTools(registry, projects, key, id => workspaces.for(id).files,
-          { approvalScope: JSON.stringify([databaseName, "project", key]) }))
-      } else {
-        unwrap(registerFileTools(registry, key.files, { approvalScope: JSON.stringify([databaseName, key.id]) }))
-      }
+      unwrap(registerSessionFileTools(registry, chats.workspaces, sessionId, id => workspaces.filesFor(id),
+        { approvalScope: JSON.stringify([databaseName, "session", sessionId]) }))
       unwrap(registerHistoryTools(registry, new SessionHistoryReader(sessions)))
       unwrap(registerNoteTools(registry, notes, { approvalScope: JSON.stringify([databaseName, "session-notes"]) }))
       unwrap(registerPlanTool(registry, plans))
       unwrap(registerPromptPresetTools(registry, presets))
       unwrap(registerStatusTool(registry))
       unwrap(registerDiagnosticsTool(registry, logs))
-      runtimes.set(key, smith)
+      runtimes.set(sessionId, smith)
       return smith
     }
     const grants = new Map<string, Grant>()
-    for (const name of ["list_roots", "list_files", "read_file", "search_history", "read_message", "list_notes", "read_note", "plan",
+    for (const name of ["list_mounts", "list_files", "read_file", "search_history", "read_message", "list_notes", "read_note", "plan",
       "list_prompt_presets", "read_prompt_preset", "report_status", "read_diagnostics"])
       grants.set(name, "discoverable")
     for (const name of ["write_file", "edit_file", "save_note"])
       grants.set(name, { visibility: "discoverable", permission: "ask" })
 
-    function open(location: ChatLocation, sessionId: string, requireExisting: boolean, expectedModel?: InputRoute) {
-      const { projectId } = location
-      const content = projectId
-        ? "此对话属于一个项目。文件路径默认相对于主目录；用 list_roots 查看当前任务可用的目录，访问附加目录时传入 rootId。项目对话共享文件，会话历史和笔记各自独立。"
-        : "文件路径相对于此对话绑定的工作区。可直接用工作区工具列出目录、读写文件。"
-      return smithFor(location).open({ sessionId, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
-        grants, requireExisting, expectedModel, ...(projectId && { captureToolScope: async () => {
-          const scope = await projects.snapshot(projectId)
-          if (!scope.ok) return scope
-          const roots = await projects.listRoots(scope.data)
-          if (!roots.ok) return roots
-          await workspaces.load(roots.data.map(root => root.workspaceId))
-          return scope
-        } }) })
-    }
-    function forSession(id: string) {
-      const location = sessionLocations.get(id)
-      if (!location) throw new Error("未找到此对话的工作区绑定，请重新打开对话")
-      return location
+    function open(sessionId: string, requireExisting: boolean, expectedModel?: InputRoute) {
+      const content = "用 list_mounts 查看本次任务可用的目录及权限。路径相对于所选目录，可用 mountId 指定目录。"
+      return smithFor(sessionId).open({ sessionId, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
+        grants, requireExisting, expectedModel, captureToolScope: () => chats.workspaces.snapshot(sessionId) })
     }
     return {
-      smith: { events, sessions }, chats, notes, plans, presets, projects,
+      smith: { events, sessions }, chats, notes, plans, presets, projects, workspaces: workspaces.records,
       canPickWorkspace: workspaces.canPick,
       pickWorkspace: (mode?: "read" | "readwrite") => workspaces.pick(mode),
       async restoreScratchId(saved?: string) {
-        const assigned = saved && unwrap(await chats.isWorkspaceAssigned(saved))
+        const assigned = saved && unwrap(await directory.read()).some(row => row.workspaces.some(m => m.workspaceId === saved))
         return workspaces.leaseScratch(assigned ? undefined : saved)
       },
       workspaceFor: (id: string) => workspaces.for(id),
-      projectWorkspace: (project: Project, rootId?: string) => projectViews.for(project, rootId),
+      projectWorkspace: (project: Project, mountId?: string) => projectViews.for({ id: project.id, version: project.version }, project.workspaces.find(m => m.id === mountId) ?? project.workspaces[0], projects),
+      sessionWorkspace: (scope: ToolScope, mount: WorkspaceMount) => projectViews.for(scope, mount, chats.workspaces),
       async listProjects() {
         const rows = await projects.list(true)
-        if (rows.ok) await workspaces.load(rows.data.flatMap(p => p.archived ? [] : p.roots.map(r => r.workspaceId)))
+        if (rows.ok) await workspaces.load(rows.data.flatMap(p => p.archived ? [] : p.workspaces.map(r => r.workspaceId)))
         return rows
       },
-      createProject(name: string, primary = workspaces.for(workspaces.newScratchId())) {
-        if (!workspaces.isBound(primary.id)) return Promise.resolve(failure("主目录尚未连接", 410))
-        return projects.create(name, { workspaceId: primary.id, label: primary.name })
+      async createProject(name: string, primary?: WebWorkspace) {
+        if (!primary) {
+          const opened = await workspaces.ensureBrowserWorkspace(workspaces.newScratchId())
+          if (!opened.ok) return opened
+          primary = opened.data
+        }
+        return workspaces.withConnected(primary.id, ws => projects.create(name, { workspaceId: ws.id, label: ws.name }))
       },
-      attachRoot(projectId: string, workspace: WebWorkspace, mode: ProjectRootMode) {
-        if (!workspaces.isBound(workspace.id)) return Promise.resolve(failure("目录尚未连接", 410))
-        return projects.attach(projectId, { workspaceId: workspace.id, label: workspace.name, mode })
+      attachWorkspace(projectId: string, workspace: WebWorkspace, mode: ProjectWorkspaceMode) {
+        return workspaces.withConnected(workspace.id, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))
       },
-      listTools: (workspaceId?: string, projectId?: string) => open({ workspaceId, projectId }, "tool-catalog-preview", false).listTools(),
+      listTools: (id?: string | null) => open(id ?? "draft-preview", false).listTools(),
       async listChats() {
         const rows = await chats.list()
-        if (!rows.ok) return rows
-        const boundRows = rows.data.map(row => row.projectId || row.workspaceId ? row : { ...row, workspaceId: "opfs-" + row.id })
-        await workspaces.load(boundRows.map(row => row.workspaceId))
-        for (const row of boundRows) sessionLocations.set(row.id, row.projectId
-          ? { projectId: row.projectId } : { workspaceId: row.workspaceId })
-        return success(boundRows)
+        if (rows.ok) await workspaces.load(rows.data.flatMap(row => row.workspaces.map(m => m.workspaceId)))
+        return rows
       },
       async createChat(title?: string, workspaceId?: string, projectId?: string) {
-        if (workspaceId && projectId) return failure("请指定项目或独立工作区", 400)
-        const location: ChatLocation = projectId ? { projectId } : { workspaceId: workspaceId ?? workspaces.newScratchId() }
-        if (location.workspaceId && !workspaces.isBound(location.workspaceId)) return failure("新对话需要一个已连接的工作区", 410)
-        const created = await chats.create({ title, ...location, systemPrompt: prompt,
-          ...(location.workspaceId && workspaces.isPrivateDraft(location.workspaceId) && { privateWorkspace: true }) })
-        if (created.ok) sessionLocations.set(created.data.id, location)
-        return created
+        if (!workspaceId) return chats.create({ title, projectId, systemPrompt: prompt })
+        return workspaces.withConnected(workspaceId, ws => chats.create({ title, projectId, systemPrompt: prompt,
+          workspaces: [{ workspaceId, label: ws.name, mode: "read-write" }] }))
       },
-      open: (sessionId: string, expectedModel?: InputRoute) => open(forSession(sessionId), sessionId, true, expectedModel),
-      async previewContextUsage(sessionId: string | null, draft: string, expectedModel: InputRoute, signal: AbortSignal, draftLocation: ChatLocation = {}) {
+      open: (sessionId: string, expectedModel?: InputRoute) => open(sessionId, true, expectedModel),
+      async previewContextUsage(sessionId: string | null, draft: string, expectedModel: InputRoute, signal: AbortSignal) {
         try {
-          const workspace = sessionId === null ? draftLocation : forSession(sessionId)
-          return await open(workspace, sessionId ?? crypto.randomUUID(), sessionId !== null, expectedModel).context.previewUsage(draft, signal)
+          return await open(sessionId ?? "draft-preview", sessionId !== null, expectedModel).context.previewUsage(draft, signal)
         } catch (error) { return failure(error instanceof Error ? error.message : String(error)) }
       },
       settings: models.read,

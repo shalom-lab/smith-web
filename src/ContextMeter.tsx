@@ -50,7 +50,7 @@ export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, m
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request.host.previewContextUsage(request.sessionId, request.input, request.model, controller.signal, request.location)
+        const result = await request.host.previewContextUsage(request.sessionId, request.input, request.model, controller.signal)
         if (!controller.signal.aborted) setPreview(result.ok ? { request, usage: result.data } : { request, error: result.msg })
       } catch (error) {
         if (!controller.signal.aborted) setPreview({ request, error: error instanceof Error ? error.message : String(error) })

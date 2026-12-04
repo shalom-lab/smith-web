@@ -4,13 +4,16 @@ import { Icon, type IconName } from "./Icons"
 import { InputQueue } from "./InputQueue"
 import { FilesPanel, SettingsPanel, type FileDraft } from "./Panels"
 import { useChat } from "./useChat"
+import { SidebarRow, ProjectMenu, type MenuPoint } from "./SidebarRow"
 import { ChatSettings } from "./ChatSettings"
 import { ContextMeter } from "./ContextMeter"
 import { ToolCatalog } from "./ToolCatalog"
 import { useTabDrafts } from "./drafts"
 import { routeKey } from "./host"
 import { ProjectPanel } from "./ProjectPanel"
-import { countConversationProgress, type Project, type SessionMeta } from "smith-agent-harness"
+import { WorkspacePanel } from "./WorkspacePanel"
+import type { ToolScope } from "smith-agent-harness/interfaces"
+import { countConversationProgress, type Project, type SessionMeta, type SessionWorkspace } from "smith-agent-harness"
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
 const starters: { icon: IconName; title: string; description: string; prompt: string }[] = [
@@ -41,7 +44,7 @@ function Welcome({ onPick, demo }: { onPick: (text: string) => void; demo: boole
   </div>
 }
 
-type Panel = "settings" | "tools" | "chat" | "project" | null
+type Panel = "settings" | "tools" | "chat" | "project" | "workspaces" | null
 const noSettings = () => null
 const noSubscription = () => () => {}
 const navigationBreakpoint = "(max-width: 760px)"
@@ -95,8 +98,10 @@ export default function App() {
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
   const [panel, setPanel] = useState<Panel>(null)
   const [managedProjectId, setManagedProjectId] = useState<string>()
-  const [rootChoice, setRootChoice] = useState<{ projectId: string; rootId: string }>()
+  const [mountChoice, setMountChoice] = useState<{ scopeId: string; mountId: string }>()
   const managedProject = chat.projects.find(row => row.id === managedProjectId)
+  const [menuPoint, setMenuPoint] = useState<MenuPoint>()
+  const [projectMenu, setProjectMenu] = useState<{ id: string; point: MenuPoint }>()
   const [managedId, setManagedId] = useState<string | null>(null)
   const managedSession = chat.sessions.find(row => row.id === managedId)
   const managementTrigger = useRef<HTMLElement | null>(null)
@@ -114,11 +119,31 @@ export default function App() {
   const projectId = id ? session?.projectId : chat.draftProject
   const project = projectId ? chat.projects.find(row => row.id === projectId) : undefined
   const projectClosed = !!projectId && (!project || project.archived)
-  const root = project && (project.roots.find(row => row.id === (rootChoice?.projectId === project.id ? rootChoice.rootId : undefined))
-    ?? project.roots.find(row => row.id === project.primaryRootId))
-  const workspaceId = projectId ? undefined : id ? session?.workspaceId : chat.scratchId
-  const workspace = host && (!id || (session && !session.unreadable)) && !projectClosed
-    ? project && root ? host.projectWorkspace(project, root.id) : workspaceId ? host.workspaceFor(workspaceId) : null : null
+  const [access, setAccess] = useState<{ scope: ToolScope; mounts: SessionWorkspace[] }>()
+  useEffect(() => {
+    if (!host || !id || !session || projectClosed) { setAccess(undefined); return }
+    let valid = true
+    async function load() {
+      const scope = await host!.chats.workspaces.snapshot(id!)
+      if (!valid) return
+      if (!scope.ok) { setAccess(undefined); chat.setError(scope.msg); return }
+      const mounts = await host!.chats.workspaces.listMounts(scope.data)
+      if (!valid) return
+      if (mounts.ok) setAccess({ scope: scope.data, mounts: mounts.data })
+      else { setAccess(undefined); chat.setError(mounts.msg) }
+    }
+    void load().catch(error => { if (valid) { setAccess(undefined); chat.setError(String(error)) } })
+    return () => { valid = false }
+  }, [host, id, session, project, projectClosed])
+  const current = id && access?.scope.id === id && session?.membershipVersion === access.scope.membershipVersion ? access : undefined
+  const mounts = id ? current?.mounts ?? [] : project?.workspaces ?? []
+  const scopeId = id ?? projectId
+  const mount = mounts.find(m => m.id === (mountChoice?.scopeId === scopeId ? mountChoice?.mountId : undefined)) ?? mounts[0]
+  const workspaceId = mount?.workspaceId ?? (!id && !projectId ? chat.scratchId : undefined)
+  const workspace = host && !projectClosed && !session?.unreadable
+    ? current && mount ? host.sessionWorkspace(current.scope, mount)
+      : !id && project && mount ? host.projectWorkspace(project, mount.id)
+      : !id && workspaceId ? host.workspaceFor(workspaceId) : null : null
   const filesOpen = !!workspace && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel)
   const filesLabel = filesOpen ? "收起工作区" : "展开工作区"
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
@@ -158,7 +183,7 @@ export default function App() {
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
-    void chat.startWorkspaceChat(workspace.id).catch(error =>
+    void chat.startWorkspaceChat(workspaceId).catch(error =>
       chat.setError(error instanceof Error ? error.message : String(error)))
   }
   function showPanel(target: Panel) {
@@ -180,7 +205,8 @@ export default function App() {
     } else setMobileFilesOpen(open)
     if (!open) requestAnimationFrame(() => fileTrigger.current?.focus())
   }
-  function manage(target: string, trigger: HTMLElement) {
+  function manage(target: string, trigger: HTMLElement, point?: MenuPoint) {
+    setMenuPoint(point)
     managementTrigger.current = trigger
     setManagedId(target)
     setPanel("chat")
@@ -308,13 +334,10 @@ export default function App() {
     finally { setSwitchingModel(false) }
   }
   function sessionList(rows: SessionMeta[]) {
-    return <ul>{rows.map(row => <li key={row.id}><button
+    return <ul>{rows.map(row => <li key={row.id}><SidebarRow openMenu={(element, point) => manage(row.id, element, point)} onMouseDown={rememberCaret}
       title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
       onClick={() => choose(row.id)} disabled={!host || chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
-      {row.unreadable && <small className="chat-unreadable">读取失败</small>}</button>
-      <button type="button" className="chat-more" aria-label={"管理对话：" + row.title} title={"管理对话：" + row.title}
-        aria-haspopup="dialog" aria-expanded={panel === "chat" && managedId === row.id && drawer.current?.contains(managementTrigger.current) === true} disabled={chat.creating} onPointerDown={rememberCaret}
-        onClick={e => manage(row.id, e.currentTarget)}>⋯</button></li>)}</ul>
+      {row.unreadable && <small className="chat-unreadable">读取失败</small>}</SidebarRow></li>)}</ul>
   }
   const byProject = new Map<string | undefined, SessionMeta[]>()
   for (const row of chat.sessions) {
@@ -327,12 +350,10 @@ export default function App() {
   const missing = [...byProject.keys()].filter(key => key && !chat.projects.some(item => item.id === key))
   function projectGroup(item: Project) {
     return <div key={item.id} className="project-group">
-      <div className="project-row"><button type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
+      <div className="project-row"><SidebarRow openMenu={item.archived ? undefined : (el, point) => { managementTrigger.current = el; setProjectMenu({ id: item.id, point }) }} type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
         disabled={chat.creating} title={item.name} onClick={() => item.archived
           ? choose(byProject.get(item.id)?.[0]?.id ?? null) : choose(null, item.id)}>
-        <Icon name="folder" size={15}/><span>{item.name}</span></button>
-        {!item.archived && <button type="button" className="chat-more" title={"管理项目：" + item.name}
-          aria-label={"管理项目：" + item.name} aria-haspopup="dialog" disabled={chat.creating} onClick={() => manageProject(item.id)}>⋯</button>}
+        <Icon name="folder" size={15}/><span>{item.name}</span></SidebarRow>
       </div>{sessionList(byProject.get(item.id) ?? [])}
     </div>
   }
@@ -359,6 +380,7 @@ export default function App() {
           {missing.map(key => <div key={key}>{sessionList(byProject.get(key) ?? [])}</div>)}</details>}
       </section>
       <div className="sidebar-foot">
+        <button className="nav-item" disabled={!host} onClick={() => showPanel("workspaces")}><Icon name="folder"/>管理工作区</button>
         <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
           <span><strong>{project?.name ?? workspace?.name ?? "工作区"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspace?.kind === "directory" ? "本地文件夹" : "浏览器存储"}</small></span></div>
@@ -371,7 +393,7 @@ export default function App() {
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</div>
       <div className="header-actions">
-        <button className="tools-trigger" disabled={!workspace} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+        <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
         <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={!workspace}
           aria-label={filesLabel} title={filesLabel} aria-expanded={filesOpen} aria-controls={workspace ? "workspace-files" : undefined}
           aria-haspopup={wideFiles ? undefined : "dialog"}
@@ -454,6 +476,7 @@ export default function App() {
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
     </div></div></main>
+    {panel === "workspaces" && host && <WorkspacePanel host={host} selected={mount?.workspaceId ?? workspaceId} onClose={() => setPanel(null)}/>}
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject}
       onClose={() => setPanel(null)} onChange={async created => {
@@ -462,10 +485,13 @@ export default function App() {
       }}/>}
     {host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
       drafts={fileDrafts.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
-      project={project} root={root} onSelectRoot={rootId => { if (project) setRootChoice({ projectId: project.id, rootId }) }}
+      project={project} mounts={mounts} mount={mount} onSelectMount={mountId => { if (scopeId) setMountChoice({ scopeId, mountId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
+    {projectMenu && <ProjectMenu name={chat.projects.find(p => p.id === projectMenu.id)?.name ?? ""} point={projectMenu.point}
+      close={() => { setProjectMenu(undefined); managementTrigger.current?.focus() }}
+      manage={() => { manageProject(projectMenu.id); setProjectMenu(undefined) }}/>}
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
-      anchor={drawer.current?.contains(managementTrigger.current) ? managementTrigger.current : null}
+      point={menuPoint} projects={chat.projects}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
         idle: !loading && !live && status?.status === "idle", hasMessages: (status?.messageCount ?? view.history.length) > 0
       } : undefined} onClose={closeManagement} onChanged={removed => {
@@ -478,7 +504,7 @@ export default function App() {
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>
       <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
-      {workspace && <ToolCatalog tools={host.listTools(workspaceId, projectId)}/>}</div>
+      <ToolCatalog tools={host.listTools(id)}/></div>
     </dialog>}
   </div>
 }

@@ -20,7 +20,7 @@ export function FileTree(props: Props) {
   const [error, setError] = useState("")
   useEffect(() => {
     const controller = new AbortController()
-    void workspace.listDirectory(directory, controller.signal).then(result => {
+    void workspace.files.listDirectory(directory, controller.signal).then(result => {
       if (controller.signal.aborted) return
       setError(result.ok ? "" : result.msg)
       setEntries(result.ok ? [...result.data.filter(e => e.kind === "directory"), ...result.data.filter(e => e.kind === "file")] : [])

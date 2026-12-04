@@ -182,6 +182,10 @@ export function useChat() {
     channel?.addEventListener("message", onChange)
     window.addEventListener("focus", onFocus)
     const unsubscribe = host.smith.events.subscribe((event: AgentEvent) => {
+      if (event.type === "workspaces_changed") {
+        void refreshDirectory(host).catch(report)
+        return
+      }
       if (event.type === "projects_changed") {
         channel?.postMessage("project-directory")
         const updated = refreshDirectory(host)
@@ -198,8 +202,8 @@ export function useChat() {
       if (event.type === "model_start" && selected.current === event.sessionId && agents.current.has(event.sessionId))
         void loadView(host, event.sessionId)
       if (["session_created", "session_renamed", "session_deleted", "session_cleared", "session_saved",
-        "session_model_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
-      if (event.type === "session_model_changed") {
+        "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
+      if (["session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) {
         void refreshDirectory(host).catch(err => setError(errorText(err)))
         return
       }
