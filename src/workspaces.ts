@@ -235,6 +235,7 @@ export class WebWorkspaces {
 
   async create(name = "浏览器工作区"): Promise<Result<WebWorkspace>> {
     const id = "opfs-" + crypto.randomUUID()
+    if (name === "浏览器工作区") name += " " + id.slice(-4)
     try {
       const root = await this.browserRoot(id, true)
       const registered = await this.records.add({ id, name, binding: null })

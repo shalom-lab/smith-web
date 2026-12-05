@@ -153,7 +153,7 @@ export async function openWebHost() {
       listProjects: () => projects.list(true),
       async createProject(name: string, primary?: WebWorkspace) {
         if (!primary) {
-          const opened = await workspaces.create()
+          const opened = await workspaces.create(name.trim() + "文件")
           if (!opened.ok) return opened
           primary = opened.data
         }

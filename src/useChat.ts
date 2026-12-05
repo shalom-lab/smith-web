@@ -246,7 +246,8 @@ export function useChat() {
     creatingRef.current = true
     setCreating(true)
     try {
-      const ws = unwrap(await host.createWorkspace("浏览器工作区"))
+      const title = sessions.find(s => s.id === id)?.title
+      const ws = unwrap(await host.createWorkspace(title ? title + "文件" : "浏览器工作区"))
       if (id) {
         unwrap(await host.linkWorkspace(ws.id, "session", id, "read-write"))
         await refreshDirectory(host)
