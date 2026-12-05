@@ -67,7 +67,7 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
       return unwrap(await host.createProject(name.trim(), directory, primary === "opfs"))
     }, !project)
   }
-  return <Drawer title={project ? "项目设置" : "新建项目"} icon="folder" onClose={() => { if (!busy) onClose() }}>
+  return <Drawer title={project ? "项目设置" : "新建项目"} icon="folder" placement={project ? "side" : "center"} onClose={() => { if (!busy) onClose() }}>
     <fieldset className="sw-panel-body project-body" disabled={busy}>
       <form className="project-form" onSubmit={submit}>
         <label className="sw-field">项目名称<input required autoFocus disabled={project?.archived} title={project?.archived ? "恢复项目后可改名" : undefined} value={name} placeholder="例如，写作素材"
@@ -77,8 +77,11 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
           <option value="opfs">浏览器私有目录</option>
           {host.canPickWorkspace && <option value="directory">本地文件夹</option>}
         </select></label>}
-        {(!project || name.trim() !== project.name) && <button type="submit" className="sw-primary" disabled={!name.trim()}>
-          {project ? "保存项目名称" : primary === "directory" ? "选择文件夹并创建" : "创建项目"}</button>}
+        {project ? name.trim() !== project.name && <button type="submit" className="sw-primary" disabled={!name.trim()}>保存项目名称</button>
+          : <div className="project-create-actions">
+            <button type="button" className="sw-secondary" onClick={onClose}>取消</button>
+            <button type="submit" className="sw-primary" disabled={!name.trim()}>{primary === "directory" ? "选择文件夹并创建" : "创建项目"}</button>
+          </div>}
       </form>
       {project && <>
         <section className="project-roots"><h3>项目目录</h3>

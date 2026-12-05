@@ -6,8 +6,8 @@ import type { WebHost } from "./host"
 import { ProviderModelPicker } from "./ProviderModelPicker"
 import "./Panels.css"
 
-export function Drawer({ title, icon, onClose, children, docked = false, open = true, id, actions, tabs, closeLabel = "关闭面板" }: {
-  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string; actions?: ReactNode; tabs?: ReactNode; closeLabel?: string
+export function Drawer({ title, icon, onClose, children, docked = false, open = true, id, actions, tabs, placement = "side", closeLabel = "关闭面板" }: {
+  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string; actions?: ReactNode; tabs?: ReactNode; closeLabel?: string; placement?: "side" | "center"
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -22,7 +22,7 @@ export function Drawer({ title, icon, onClose, children, docked = false, open = 
     <h2 id={titleId} className={tabs ? "sw-visually-hidden" : undefined}>{title}</h2>{tabs}{actions}{!docked && <button type="button" className="sw-panel-close" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name="x"/></button>}
   </header>
   if (docked) return <><ColumnSeparator id={id === "workspace-files" ? "files" : "preview"}/><aside id={id} className="sw-panel sw-file-dock" hidden={!open || column.hidden} style={column.style} tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside></>
-  return <dialog id={id} ref={ref} className="sw-panel sw-drawer" aria-labelledby={titleId}
+  return <dialog id={id} ref={ref} className={"sw-panel " + (placement === "center" ? "sw-modal" : "sw-drawer")} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {
       if (event.target !== ref.current) return

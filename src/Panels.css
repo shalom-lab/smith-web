@@ -186,3 +186,11 @@ aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display:
 #workspace-preview .sw-file-editor > .sw-html-preview { flex: 1; min-height: 0; height: 100%; border: 0 }
 #workspace-preview .sw-file-editor > .sw-confirm { margin: 10px; flex: none }
 .sw-renderer-actions { display: flex; gap: 2px; margin-right: auto }
+
+.sw-modal { position: fixed; inset: 0; margin: auto; width: min(440px, calc(100vw - 32px)); max-width: none; height: fit-content; max-height: calc(100dvh - 32px); overflow: auto; padding: 0; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 64px #17200f30 }
+.sw-modal::backdrop { background: #1420105c }
+.sw-modal .sw-panel-header { position: static; padding: 20px 24px; background: transparent; border-bottom: 0 }
+.sw-modal .sw-panel-body { padding: 0 24px 24px; gap: 16px }
+.sw-modal .project-form { gap: 20px }
+.sw-modal .sw-field input, .sw-modal .sw-field select { font-family: var(--body-font) }
+.project-create-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 4px }
