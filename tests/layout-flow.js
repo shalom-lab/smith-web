@@ -38,7 +38,7 @@ export async function verifySidebar({ frame, doc, button, click, reload, expect,
   await until(() => button("展开工作区")?.getAttribute("aria-expanded") === "false" && !doc().querySelector("dialog:modal"),
     "Opening the mobile drawer changed the desktop workspace preference")
   await click("展开左侧栏")
-  await until(() => button("连接设置") && button("收起左侧栏"), "Desktop navigation could not be restored")
+  await until(() => button("设置") && button("收起左侧栏"), "Desktop navigation could not be restored")
 }
 
 // Opened on the previously approved file. The Node runner also reads the actual
@@ -94,29 +94,34 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   } finally { separator.setPointerCapture = capture }
   const layoutSaved = JSON.parse(frame.contentWindow.localStorage.getItem("smith-web-column-layout"))
   expect(layoutSaved.widths.chat > 10 && layoutSaved.widths.files > 10, "Column widths were not saved")
-  await click("调整分栏布局")
-  await click("文件预览向左移")
-  await click("关闭布局设置")
-  await until(() => preview.getBoundingClientRect().left < tree.getBoundingClientRect().left, "Column ordering did not move the preview")
-  await click("调整分栏布局")
-  const togglePane = label => {
-    const row = elements(".column-layout-row").find(el => el.querySelector("label")?.textContent === label)
-    row.querySelector("input").click()
+  const openLayout = async () => {
+    await click(button("设置") ? "设置" : "打开设置")
+    const link = await until(() => elements('.settings-nav a[href="#settings/layout"]')[0], "Missing layout settings category")
+    link.click()
+    await until(() => elements('input[aria-label="显示对话"]')[0], "Missing layout preferences")
+    expect(!doc().querySelector("dialog:modal") && elements(".settings-page").length &&
+      !button("调整分栏布局"), "Settings must occupy the main page without the old layout popup")
   }
+  const togglePane = label => elements('input[aria-label="显示' + label + '"]')[0].click()
+  await openLayout()
   togglePane("对话")
-  await click("关闭布局设置")
+  await click("返回对话")
   await until(() => !doc().querySelector("main").getClientRects().length && tree.getClientRects().length, "Hiding the chat hid the file tree")
-  await click("调整分栏布局")
+  await openLayout()
   togglePane("文件树")
-  await click("关闭布局设置")
+  await click("返回对话")
   await until(() => !tree.getClientRects().length && preview.getClientRects().length, "Column visibility was coupled")
-  await click("调整分栏布局")
-  expect(elements(".column-layout-row").find(el => el.querySelector("label")?.textContent === "文件预览").querySelector("input").disabled,
-    "The last visible column could be hidden")
+  await openLayout()
+  expect(elements('input[aria-label="显示文件预览"]')[0].disabled, "The last visible column could be hidden")
+  await click("收起左侧栏")
+  await click("返回对话")
+  await openLayout()
   await click("恢复默认布局")
-  await click("关闭布局设置")
+  await click("返回对话")
   await until(() => tree.getClientRects().length && preview.getBoundingClientRect().left > tree.getBoundingClientRect().left &&
-    doc().querySelector("main").getClientRects().length, "Restoring the default layout failed")
+    doc().querySelector("main").getClientRects().length && editor()?.value === "Hello from Smith",
+    "Restoring layout or returning from settings lost the open editor")
+  await click("展开左侧栏")
   await click("关闭 hello.txt")
   expect(tree.getClientRects().length && !doc().querySelector("#workspace-preview"), "Closing preview hid the file tree")
   await createFile(path, saved)
@@ -137,7 +142,13 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   expect(toolbar && !toolbar.closest("header") && !preview.querySelector("header [aria-label=编辑]") &&
     elements('.sw-renderer-toolbar [aria-pressed=true]')[0]?.getAttribute("aria-label") === "编辑",
     "File mode controls must be inside the renderer")
+  const modes = toolbar.querySelector(".sw-renderer-modes")
+  expect(modes && toolbar.getBoundingClientRect().right - modes.getBoundingClientRect().right < 20 &&
+    !toolbar.querySelector('[aria-label="在新窗口预览"]') && editor().parentElement === toolbar.parentElement &&
+    editor().getBoundingClientRect().bottom > preview.getBoundingClientRect().bottom - 4,
+    "Editor must fill the region below the toolbar with mode controls on the right")
   setValue(editor(), edited)
+  await until(() => toolbar.querySelector('[aria-label="保存文件"]'), "Missing toolbar save action")
   // Capture the handles returned by real browser windows so the runner can inspect and close them.
   const hostWindow = frame.contentWindow
   const nativeOpen = hostWindow.open
@@ -148,7 +159,7 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
     return popup
   }
   try {
-    await click("在新窗口预览")
+    await fileAction("在新窗口预览", path)
     await until(() => popups[0]?.document.querySelector(".formatted p")?.textContent.includes("第二行 🧭"), "Markdown preview lost the unsaved edit")
     await fileAction("在新窗口预览", "hello.txt")
     await until(() => popups[1]?.document.querySelector("main > pre")?.textContent === "Hello from Smith", "Tree preview did not read the other file")
@@ -157,7 +168,7 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
     popups[1].close()
     expect(!popups[0].closed && popups[0].document.title.includes(path), "Closing one preview affected the other")
     hostWindow.open = () => null
-    await click("在新窗口预览")
+    await fileAction("在新窗口预览", path)
     await until(() => doc().querySelector('#workspace-files [role="alert"]')?.textContent.includes("拦截") && editor().value === edited,
       "Blocked popup did not preserve the editor and explain the failure")
   } finally {
@@ -243,7 +254,7 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   const openReport = frame.contentWindow.open
   frame.contentWindow.open = (...args) => (report = openReport.apply(frame.contentWindow, args))
   try {
-    await click("在新窗口预览")
+    await fileAction("在新窗口预览", "docs/page.html")
     await until(() => {
       const html = report?.document.querySelector('iframe[title="HTML 预览"]')
       return html?.getAttribute("sandbox") === "" && html.srcdoc.includes("静态预览") && !html.srcdoc.includes("<script>")

@@ -1,9 +1,9 @@
 .context-meter { flex: none; color: #45533b; }
 .composer-inner { position: relative; }
-.context-trigger { border: 0; border-radius: 5px; padding: 3px 5px; display: inline-flex; align-items: center; gap: 5px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
+.context-trigger { border: 0; border-radius: 5px; padding: 3px 5px; display: inline-flex; align-items: center; gap: 5px; background: transparent; color: inherit; font: inherit; font-variant-numeric: tabular-nums; width: 140px; box-sizing: border-box; justify-content: flex-end; white-space: nowrap; }
 .context-trigger:hover, .context-trigger[aria-expanded=true] { background: #e7ecdf; }
 .context-trigger small { font-size: inherit; color: #687361; }
-.context-ring { width: 12px; height: 12px; border-radius: 50%; mask-image: radial-gradient(circle, transparent 43%, #000 47%); }
+.context-ring { flex: none; width: 12px; height: 12px; border-radius: 50%; mask-image: radial-gradient(circle, transparent 43%, #000 47%); }
 .context-panel { position: absolute; z-index: 8; right: 0; bottom: calc(100% + 8px); width: min(345px,100%); max-height: min(65dvh,490px); overflow: auto; overscroll-behavior: contain; padding: 14px 16px; border: 1px solid #cdd3c3; border-radius: 12px; background: var(--surface); box-shadow: 0 8px 28px #1d26182a; color: var(--ink); font-size: 12px; }
 .context-panel header, .usage-total, .context-panel dl div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .context-panel h2 { margin: 0; font-size: 16px; }

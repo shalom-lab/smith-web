@@ -42,7 +42,7 @@ async function fileAction(label, path, tab = false) {
 
 async function createFile(path, text) {
   await fileAction("新建文件", null)
-  setValue(elements('input[aria-label="文件名称"]')[0], path)
+  setValue(await until(() => elements('input[aria-label="文件名称"]')[0], "Missing new file input"), path)
   await click("确认创建")
   const editor = await until(() => elements('[role="tabpanel"]').find(el => el.getAttribute("aria-label") === path)?.querySelector("textarea"), "Missing new editor")
   if (text) {
@@ -84,15 +84,15 @@ function expect(condition, message) {
 }
 
 function field(label) {
-  const control = elements("dialog input,dialog textarea").find(el => el.getAttribute("aria-label") === label ||
+  const control = elements("dialog input,dialog textarea,.settings-page input,.settings-page textarea").find(el => el.getAttribute("aria-label") === label ||
     [...el.labels].some(item => item.innerText.trim() === label))
   expect(control, "Missing settings field: " + label)
   return control
 }
 
-const modelCheckbox = id => elements('dialog input[type="checkbox"]').find(el => el.getAttribute("aria-label") === id)
+const modelCheckbox = id => elements('.settings-page input[type="checkbox"]').find(el => el.getAttribute("aria-label") === id)
 function selectSetting(label, value) {
-  const control = elements("dialog select").find(el => el.getAttribute("aria-label") === label)
+  const control = elements(".settings-page select").find(el => el.getAttribute("aria-label") === label)
   expect(control, "Missing selector: " + label)
   control.value = value
   control.dispatchEvent(new frame.contentWindow.Event("change", { bubbles: true }))
@@ -122,7 +122,7 @@ async function discardPendingDiscovery(endpoint) {
 }
 
 async function addProvider(name, endpoint, key, checkPresets = false) {
-  await click("连接设置")
+  await click("设置")
   await click("添加提供方")
   if (checkPresets) {
     expect(field("提供方名称").value === "OpenAI" && field("API 根地址").value === "https://api.openai.com/v1",
@@ -156,7 +156,7 @@ async function addProvider(name, endpoint, key, checkPresets = false) {
     await until(() => button("移除 alternate"), "A private deployment alias could not be selected")
     selectSetting("选择模型", "alternate")
     await click("测试文本生成")
-    await until(() => elements('dialog [role="alert"]').some(el => el.innerText.includes("400") && el.innerText.includes("/chat/completions")),
+    await until(() => elements('.settings-page [role="alert"]').some(el => el.innerText.includes("400") && el.innerText.includes("/chat/completions")),
       "A rejected model probe did not explain the failing endpoint")
   } else {
     selectSetting("此模型的协议", "responses")
@@ -166,7 +166,7 @@ async function addProvider(name, endpoint, key, checkPresets = false) {
   }
   await click("验证目录并保存")
   await until(() => button("编辑 " + name), "Provider did not appear in the list")
-  await click("关闭面板")
+  await click("返回对话")
 }
 
 async function pin(name, model) {
@@ -372,7 +372,7 @@ async function main() {
   sessionStorage.setItem("test-no-opfs", "true")
   sessionStorage.setItem("smith-web-tab-drafts-v1", JSON.stringify({ new: { text: "old draft" } }))
   frame.src = "/smith-web/"
-  await until(() => button("连接设置"), "Failed to upgrade the old database")
+  await until(() => button("设置"), "Failed to upgrade the old database")
   expect(!elements('textarea[aria-label="消息"]')[0].value && !sessionStorage.getItem("smith-web-tab-drafts-v1"), "Old draft survived")
   await new Promise((resolve, reject) => {
     const open = indexedDB.open("smith-web")
@@ -427,7 +427,7 @@ async function main() {
   await click("重试打开")
   await until(() => contains("工作区里还没有文件"), "Recovering OPFS required a reload")
   const api = await (await fetch("/api-origin")).text()
-  await until(() => button("连接设置"), "Workspace did not start")
+  await until(() => button("设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
   await verifySidebar({ frame, doc, button, click, reload, expect, until })
   await verifyDirectoryWorkspace({ fileAction, frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
@@ -444,7 +444,16 @@ async function main() {
     "Preview did not use the host byte budget and real sections")
   const emptyBytes = usedBytes()
   const draftField = elements('textarea[aria-label="消息"]')[0]
+  const meter = elements(".context-trigger")[0]
+  const beforeInput = meter.textContent
+  const beforeBounds = meter.getBoundingClientRect()
+  const sendBounds = elements('.composer [aria-label="发送消息"]')[0]?.getBoundingClientRect()
+  const composerBounds = elements(".composer-tools")[0].getBoundingClientRect()
+  expect(sendBounds && composerBounds.right - sendBounds.right < 2, "Send action must align to the right of the composer")
   setValue(draftField, "秋".repeat(500))
+  await until(() => meter.getAttribute("aria-busy") === "true", "Context preview did not schedule an update")
+  expect(meter.textContent === beforeInput && Math.abs(meter.getBoundingClientRect().width - beforeBounds.width) < 1,
+    "Typing replaced the previous estimate or resized the meter")
   await until(() => usedBytes() >= emptyBytes + 1500, "Draft bytes were not included")
   expect(!button("管理当前对话"), "Preview created a real conversation")
   setValue(draftField, "秋".repeat(12000))
@@ -519,7 +528,7 @@ async function main() {
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "Saved file was not readable")
   await pin("Alpha", "shared-model")
   await addProvider("Beta", api + "/beta", "fixture-key-b")
-  await click("连接设置")
+  await click("设置")
   expect(button("编辑 Alpha") && button("编辑 Beta"), "Adding a second provider replaced the first")
   await click("编辑 Beta")
   expect(field("仅文本（关闭工具）").checked && elements('select[aria-label="此模型的协议"]')[0].value === "responses" &&
@@ -550,9 +559,9 @@ async function main() {
   await click("编辑 Alpha")
   setValue(field("API Key"), "invalid-fixture-key")
   await click("验证目录并保存")
-  await until(() => elements('dialog [role="alert"]').some(el => el.innerText.includes("401") && el.innerText.includes("/models")),
+  await until(() => elements('.settings-page [role="alert"]').some(el => el.innerText.includes("401") && el.innerText.includes("/models")),
     "An invalid directory credential did not identify the failing endpoint")
-  await click("关闭面板")
+  await click("返回对话")
   await reload()
   await expectReply("pinned after new default", "alpha", "shared-model")
   await pin("Beta", "shared-model")
@@ -615,12 +624,12 @@ async function main() {
   expect(!button("已验收演示") && !button("提问"), "Deleted conversation reappeared on reload")
   await click("stream fixture")
   frame.style.width = ""
-  await click("连接设置")
+  await click("设置")
   await click("编辑 Alpha")
   await click("删除提供方")
   await click("确认删除")
   await until(() => button("编辑 Beta") && !button("编辑 Alpha"), "Deletion did not preserve the other provider")
-  await click("关闭面板")
+  await click("返回对话")
   await reload()
   await until(() => button("切换模型")?.innerText.includes("已移除"), "A deleted pinned provider silently changed")
   await send("removed provider fixture")

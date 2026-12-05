@@ -6,8 +6,6 @@ import type { WebHost } from "./host"
 import { ProviderModelPicker } from "./ProviderModelPicker"
 import "./Panels.css"
 
-interface PanelProps { host: WebHost; onClose: () => void }
-
 export function Drawer({ title, icon, onClose, children, docked = false, open = true, id, actions, tabs, closeLabel = "关闭面板" }: {
   title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string; actions?: ReactNode; tabs?: ReactNode; closeLabel?: string
 }) {
@@ -52,7 +50,7 @@ interface ProviderDraft {
   catalogVersion: number
 }
 
-export function SettingsPanel({ host, settings, onClose }: PanelProps & { settings: ModelSettings }) {
+export function ProviderSettings({ host, settings }: { host: WebHost; settings: ModelSettings }) {
   const [draft, setDraft] = useState<ProviderDraft | null>(null)
   const [confirm, setConfirm] = useState<"clear" | "remove" | null>(null)
   const [busy, setBusy] = useState(false)
@@ -109,7 +107,7 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
     } finally { testRequest.current = null }
   }
 
-  return <Drawer title={draft ? (draft.id ? "编辑提供方" : "添加提供方") : "模型提供方"} icon="settings" onClose={() => { if (!busy) onClose() }}>
+  return <section className="sw-panel settings-models" aria-label="模型连接"><h2>{draft ? draft.id ? "编辑提供方" : "添加提供方" : "模型连接"}</h2>
     <div className="sw-panel-body">
       {draft ? <form className="sw-provider-form" onSubmit={event => {
         event.preventDefault()
@@ -205,5 +203,5 @@ export function SettingsPanel({ host, settings, onClose }: PanelProps & { settin
       {error && <p className="sw-error" role="alert">{error}</p>}
       {notice && <p className="sw-notice" role="status">{notice}</p>}
     </div>
-  </Drawer>
+  </section>
 }

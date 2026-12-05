@@ -274,7 +274,7 @@ button, h1, h2, h3, p { margin: 0; }
   .composer-foot .key-hint { display: none; }
 }
 @media (max-height: 620px) { .welcome-flow { padding-top: 15px; } .hero { min-height: 150px; } }
-.composer-send-actions { display: flex; gap: .4rem; align-items: center; }
+.composer-send-actions { margin-left: auto; flex: none; display: flex; gap: .4rem; align-items: center; }
 .input-queue { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: .45rem .65rem; margin-bottom: .45rem; }
 .input-queue strong { color: var(--muted); font-size: .76rem; }
 .input-queue ul { padding: 0; margin: .25rem 0 0; list-style: none; max-height: min(24vh, 12rem); overflow: auto; }

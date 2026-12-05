@@ -33,7 +33,7 @@ export function ProviderModelPicker({ host, connection, canDiscover, selected, o
       if (request.signal.aborted) return
       if (result.ok) setCatalog(result.data)
       else setError(result.msg)
-    } catch { if (!request.signal.aborted) setError("无法获取模型目录，请检查连接设置。") }
+    } catch { if (!request.signal.aborted) setError("无法获取模型目录，请检查提供方地址和密钥。") }
     finally { if (!request.signal.aborted) setPending(false) }
   }
   function addModel() {

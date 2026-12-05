@@ -25,11 +25,9 @@ interface LayoutContext {
   reveal(id: Column): void
 }
 const Context = createContext<LayoutContext | null>(null)
-export function ColumnLayout({ enabled, children }: { enabled: boolean; children: ReactNode }) {
+export function ColumnLayout({ enabled, navigationVisible, onSettings, children }: { enabled: boolean; navigationVisible: boolean; onSettings(): void; children: ReactNode }) {
   const [layout, setLayout] = useState(saved)
   const [present, setPresent] = useState<Column[]>([])
-  const [settings, showSettings] = useState(false)
-  const dialog = useRef<HTMLDialogElement>(null)
   const register = useCallback((id: Column, active: boolean) => {
     setPresent(prev => active ? prev.includes(id) ? prev : [...prev, id] : prev.includes(id) ? prev.filter(c => c !== id) : prev)
   }, [])
@@ -41,36 +39,27 @@ export function ColumnLayout({ enabled, children }: { enabled: boolean; children
   const available = layout.order.filter(id => present.includes(id))
   const selected = available.filter(id => !layout.hidden.includes(id))
   const visible = selected.length ? selected : available.slice(0, 1)
-  useEffect(() => {
-    if (!enabled || !settings) return
-    const node = dialog.current!
-    node.showModal()
-    return () => node.close()
-  }, [enabled, settings])
-  function move(id: Column, direction: number) {
-    const order = [...layout.order], index = order.indexOf(id), destination = index + direction
-    const displaced = order[destination]
-    order[destination] = id; order[index] = displaced
-    update({ ...layout, order })
-  }
   return <Context.Provider value={{ enabled, layout, visible, register, update,
     reveal(id) { const value = current.current; if (value.hidden.includes(id)) update({ ...value, hidden: value.hidden.filter(c => c !== id) }) } }}>
     {children}
-    {enabled && <><button type="button" className="column-layout-trigger" aria-label="调整分栏布局" title="调整分栏布局"
-      onClick={() => showSettings(true)}><Icon name="panelRight" size={15}/>布局</button>
-      <dialog className="column-layout-dialog" ref={dialog} aria-label="分栏布局" onCancel={e => { e.preventDefault(); showSettings(false) }}
-        onClick={e => { if (e.target === e.currentTarget) showSettings(false) }}>
-        <header><strong>分栏布局</strong><button type="button" aria-label="关闭布局设置" onClick={() => showSettings(false)}><Icon name="x" size={16}/></button></header>
-        {layout.order.map((id, index) => <div key={id} className="column-layout-row">
-          <label title={!present.includes(id) ? "打开对应内容后可调节显隐" : undefined}>
-            <input type="checkbox" checked={visible.includes(id)} disabled={!present.includes(id) || visible.length === 1 && visible.includes(id)}
-              onChange={e => update({ ...layout, hidden: e.target.checked ? layout.hidden.filter(c => c !== id) : [...layout.hidden, id] })}/>{names[id]}</label>
-          <button type="button" aria-label={names[id] + "向左移"} disabled={index === 0} onClick={() => move(id, -1)}><Icon name="chevron" size={14} style={{ transform: "rotate(90deg)" }}/></button>
-          <button type="button" aria-label={names[id] + "向右移"} disabled={index === 2} onClick={() => move(id, 1)}><Icon name="chevron" size={14} style={{ transform: "rotate(-90deg)" }}/></button>
-        </div>)}
-        <button type="button" className="column-layout-reset" onClick={() => update(defaults())}>恢复默认布局</button>
-      </dialog></>}
+    {enabled && !navigationVisible && !visible.includes("chat") && <button className="settings-recovery" type="button" aria-label="打开设置" title="设置" onClick={onSettings}><Icon name="settings" size={17}/></button>}
   </Context.Provider>
+}
+export function LayoutSettings() {
+  const context = useContext(Context)
+  if (!context) return null
+  const { layout, update } = context
+  return <section className="settings-layout"><h2>界面布局</h2>
+    <p>拖动分隔条调宽，顶部箭头交换位置。</p>
+    <div className="settings-layout-options" role="group" aria-label="显示的分栏">
+      {layout.order.map(id => <label key={id} className="column-layout-row">
+        <input aria-label={"显示" + names[id]} type="checkbox" checked={!layout.hidden.includes(id)}
+          disabled={!layout.hidden.includes(id) && layout.hidden.length >= 2}
+          onChange={e => update({ ...layout, hidden: e.target.checked ? layout.hidden.filter(c => c !== id) : [...layout.hidden, id] })}/>{names[id]}
+      </label>)}
+    </div>
+    <button type="button" className="secondary" onClick={() => update(defaults())}>恢复默认布局</button>
+  </section>
 }
 export function useRevealColumn() {
   const context = useContext(Context)

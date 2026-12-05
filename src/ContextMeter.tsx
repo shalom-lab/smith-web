@@ -41,21 +41,21 @@ export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, m
   const modelChanged = snapshot && ((snapshot.providerId !== undefined && snapshot.providerId !== providerId)
     || (snapshot.modelName !== undefined && snapshot.modelName !== modelName))
   const wantsPreview = available && !busy && (!snapshot || !!input || modelChanged)
-  const request = useMemo(() => wantsPreview && host
-    ? { host, sessionId, location: { workspaceId, projectId }, input, model: { providerId, modelName, routeKey } } : null,
-    [wantsPreview, host, sessionId, workspaceId, projectId, input, providerId, modelName, routeKey, textOnly, historyTail])
+  const scope = useMemo(() => ({ sessionId, location: { workspaceId, projectId }, model: { providerId, modelName, routeKey }, textOnly, historyTail }),
+    [sessionId, workspaceId, projectId, providerId, modelName, routeKey, textOnly, historyTail])
+  const request = useMemo(() => wantsPreview && host ? { host, scope, input } : null, [wantsPreview, host, scope, input])
   const [preview, setPreview] = useState<{ request: NonNullable<typeof request>; usage?: ContextUsage; error?: string }>()
   useEffect(() => {
     if (!request) return
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request.host.previewContextUsage(request.sessionId, request.input, request.model, controller.signal)
+        const result = await request.host.previewContextUsage(request.scope.sessionId, request.input, request.scope.model, controller.signal)
         if (!controller.signal.aborted) setPreview(result.ok ? { request, usage: result.data } : { request, error: result.msg })
       } catch (error) {
         if (!controller.signal.aborted) setPreview({ request, error: error instanceof Error ? error.message : String(error) })
       }
-    }, 180)
+    }, 400)
     return () => { clearTimeout(timer); controller.abort() }
   }, [request])
   useEffect(() => {
@@ -72,13 +72,16 @@ export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, m
     return () => { document.removeEventListener("pointerdown", dismiss); document.removeEventListener("keydown", onKey) }
   }, [opened])
   const current = request && preview?.request === request ? preview : undefined
-  const usage = available ? wantsPreview ? current?.usage : snapshot?.usage : undefined
+  // 输入变化时保留同一上下文的上次估算；切换模型或会话后不能沿用。
+  const retained = request && preview?.request.scope === scope && preview.request.host === host ? preview : undefined
+  const estimate = retained ? retained.usage : !modelChanged ? snapshot?.usage : undefined
+  const usage = available ? wantsPreview ? estimate : snapshot?.usage : undefined
   const source = wantsPreview ? "待发送估算" : "最近请求"
   const empty = !available ? "暂无可用数据" : current?.error || (wantsPreview ? "正在估算…" : "尚无请求快照")
   const lastModel = [snapshot?.providerId, snapshot?.modelName].filter(Boolean).join(" / ")
   const unit = usage && unitLabels[usage.unit]
   return <div className="context-meter" ref={ref}>
-    <button type="button" ref={trigger} className="context-trigger" aria-label="上下文占用" disabled={!available}
+    <button type="button" ref={trigger} className="context-trigger" aria-label="上下文占用" aria-busy={Boolean(request && !current)} title={request && !current ? "正在更新估算" : "上下文占用"} disabled={!available}
       aria-expanded={opened} aria-controls={opened ? panelId : undefined} onClick={() => setOpened(!opened)}>
       <span className="context-ring" aria-hidden="true" style={{ backgroundImage:
         `conic-gradient(#648046 ${Math.min(usage?.usedPercent ?? 0, 100)}%, #cdd2c4 0)` }}/>

@@ -1,0 +1,21 @@
+.settings-page { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: 170px minmax(0, 720px); gap: 36px; padding: 32px clamp(18px, 4vw, 52px); align-content: start; justify-content: center }
+.settings-nav { display: flex; flex-direction: column; gap: 4px; padding-top: 4px }
+.settings-nav a { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 13px }
+.settings-nav a:hover { background: var(--line) }
+.settings-nav a[aria-current] { background: #e8eedb; color: #40552c }
+.settings-content { min-width: 0 }
+.settings-content h2 { margin: 0 0 24px; font-size: 21px; font-weight: 600 }
+.settings-models { background: transparent; border: 0 }
+.settings-models .sw-panel-body { padding: 0 }
+.settings-content .sw-provider-form { max-width: 100% }
+.settings-content .sw-provider-form > button { justify-self: start }
+.settings-layout > p { font-size: 13px; color: var(--muted); margin: -12px 0 24px }
+.settings-layout-options { border-block: 1px solid var(--line); margin-bottom: 20px }
+.column-layout-row { display: flex; align-items: center; gap: 10px; padding: 14px 0; font-size: 14px }
+.column-layout-row + .column-layout-row { border-top: 1px solid var(--line) }
+.column-layout-row input { accent-color: #648747 }
+.settings-layout > button { font: inherit; font-size: 13px; border-radius: 6px }
+@media (max-width: 760px) {
+  .settings-page { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 18px }
+  .settings-nav { flex-direction: row; flex-wrap: wrap }
+}

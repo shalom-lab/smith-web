@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
 import { InputQueue } from "./InputQueue"
-import { SettingsPanel } from "./Panels"
+import { SettingsPage } from "./SettingsPage"
 import { ColumnLayout, ChatColumn } from "./ColumnLayout"
 import { FilesPanel } from "./FilesPanel"
 import type { FileTabs } from "./file-tabs"
@@ -50,7 +50,7 @@ function Welcome({ onPick, demo }: { onPick: (text: string, needsWorkspace?: boo
   </div>
 }
 
-type Panel = "settings" | "tools" | "chat" | "project" | null
+type Panel = "tools" | "chat" | "project" | null
 const noSettings = () => null
 const noSubscription = () => () => {}
 const navigationBreakpoint = "(max-width: 760px)"
@@ -102,15 +102,18 @@ export default function App() {
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
-  const [workspacePage, setWorkspacePage] = useState(() => location.hash === "#workspaces")
+  const [page, setPage] = useState(() => location.hash.startsWith("#settings") ? "settings" : location.hash === "#workspaces" ? "workspaces" : "")
+  const workspacePage = page === "workspaces"
+  const settingsPage = page === "settings"
   useEffect(() => {
-    const navigate = () => { setWorkspacePage(location.hash === "#workspaces"); setPanel(null); setSidebar(false) }
+    const navigate = () => { setPage(location.hash.startsWith("#settings") ? "settings" : location.hash === "#workspaces" ? "workspaces" : ""); setPanel(null); setSidebar(false) }
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
   }, [])
   function showWorkspacePage(open: boolean) {
-    if (open !== (location.hash === "#workspaces")) location.hash = open ? "workspaces" : ""
-    setWorkspacePage(open)
+    const hash = open ? "#workspaces" : ""
+    if (location.hash !== hash) location.hash = hash
+    setPage(open ? "workspaces" : "")
     setPanel(null)
     setSidebar(false)
   }
@@ -158,7 +161,7 @@ export default function App() {
   const scopeId = id ?? projectId
   const mount = mounts.find(m => m.id === (mountChoice?.scopeId === scopeId ? mountChoice?.mountId : undefined)) ?? mounts[0]
   const workspaceId = mount?.workspaceId
-  const filesOpen = Boolean(workspaceId && !projectClosed && !session?.unreadable && !workspacePage && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel))
+  const filesOpen = Boolean(workspaceId && !projectClosed && !session?.unreadable && !workspacePage && !settingsPage && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel))
   const [physical, setPhysical] = useState<WebWorkspace>()
   const [openError, setOpenError] = useState("")
   const [retry, setRetry] = useState(0)
@@ -206,14 +209,14 @@ export default function App() {
     rememberLayout(collapsedNavigationKey, !desktopCollapsed)
   }
   function choose(target: string | null, projectId?: string) {
-    if (workspacePage) showWorkspacePage(false)
+    if (workspacePage || settingsPage) showWorkspacePage(false)
     chat.select(target, projectId)
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
   }
   function newChat() {
-    if (workspacePage) showWorkspacePage(false)
+    if (workspacePage || settingsPage) showWorkspacePage(false)
     if (projectId) { choose(null, projectClosed ? undefined : projectId); return }
     if (!workspaceId?.startsWith("directory-")) { choose(null); return }
     setSidebar(false)
@@ -222,7 +225,12 @@ export default function App() {
     void chat.startWorkspaceChat(workspaceId).catch(error =>
       chat.setError(error instanceof Error ? error.message : String(error)))
   }
-  function showPanel(target: Panel) {
+  function showSettings() {
+    location.hash = "settings/models"
+    setPage("settings"); setPanel(null); setSidebar(false); setModelMenu(false)
+  }
+  function showPanel(target: Panel | "settings") {
+    if (target === "settings") { showSettings(); return }
     setPanel(target)
     setSidebar(false)
     setModelMenu(false)
@@ -407,7 +415,7 @@ export default function App() {
       </div>{sessionList(byProject.get(item.id) ?? [])}
     </div>
   }
-  return <ColumnLayout enabled={wideFiles && !workspacePage}><div className="app-shell">
+  return <ColumnLayout enabled={wideFiles && !workspacePage && !settingsPage} navigationVisible={navigationVisible} onSettings={showSettings}><div className="app-shell">
     {drawerOpen && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
     <aside id="workspace-navigation" className={"sidebar" + (drawerOpen ? " open" : "")} ref={drawer} aria-label="工作区导航"
       hidden={!narrowNavigation && desktopCollapsed} inert={!navigationVisible}
@@ -431,7 +439,7 @@ export default function App() {
       </section>
       <div className="sidebar-foot">
         <button className={"nav-item" + (workspacePage ? " selected" : "")} aria-current={workspacePage ? "page" : undefined} disabled={!host} onClick={() => showWorkspacePage(true)}><Icon name="folder"/>工作区管理</button>
-        <button className="nav-item" disabled={!host} onClick={() => showPanel("settings")}><Icon name="settings"/>连接设置</button>
+        <button className={"nav-item" + (settingsPage ? " selected" : "")} aria-current={settingsPage ? "page" : undefined} disabled={!host} onClick={showSettings}><Icon name="settings"/>设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
           <span><strong>{project?.name ?? mount?.label ?? "独立对话"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspaceId?.startsWith("directory-") ? "本地文件夹" : workspaceId ? "浏览器存储" : "未关联工作区"}</small></span></div>
       </div>
@@ -439,10 +447,10 @@ export default function App() {
     <ChatColumn inert={drawerOpen}><header className="workspace-header">
       <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
         title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
-        {workspacePage ? <strong>工作区管理</strong> : <><span className="workspace-label" title={project?.name}>{projectId ? project?.name ?? "项目不可用" : "独立对话"}</span>
+        {workspacePage || settingsPage ? <strong>{settingsPage ? "设置" : "工作区管理"}</strong> : <><span className="workspace-label" title={project?.name}>{projectId ? project?.name ?? "项目不可用" : "独立对话"}</span>
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</>}</div>
-      {workspacePage ? <button className="tools-trigger" onClick={() => showWorkspacePage(false)}>返回对话</button> : <div className="header-actions">
+      {workspacePage || settingsPage ? <button className="tools-trigger" onClick={() => showWorkspacePage(false)}>返回对话</button> : <div className="header-actions">
         <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
         <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={workspaceId ? !host || projectClosed : !canAddWorkspace}
           aria-label={filesLabel} title={workspaceId ? filesLabel : "创建浏览器工作区并关联当前对话"} aria-expanded={filesOpen} aria-controls={workspaceId ? "workspace-files" : undefined}
@@ -451,7 +459,7 @@ export default function App() {
       </div>}
     </header>
     {workspacePage ? host && <Suspense fallback={<p className="loading" role="status">正在读取…</p>}><WorkspacePage host={host} sessions={chat.sessions} projects={chat.projects} selected={mount?.workspaceId ?? workspaceId}
-      openProject={manageProject} openSession={choose}/></Suspense> : <><div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
+      openProject={manageProject} openSession={choose}/></Suspense> : settingsPage ? host && settings && <SettingsPage host={host} settings={settings}/> : <><div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
         {loading && !live && <p className="loading" role="status">正在读取对话…</p>}
         {projectClosed && <p className="notice">{project?.archived ? "项目已归档，可在此查看对话历史。" : "此项目当前不可用，已保留对话历史。"}</p>}
@@ -528,7 +536,6 @@ export default function App() {
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
     </div></div></>}</ChatColumn>
-    {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject}
       onClose={() => setPanel(null)} onChange={async created => {
         await chat.projectChanged()

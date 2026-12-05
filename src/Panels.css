@@ -14,8 +14,6 @@
   #workspace-preview { flex-basis: clamp(265px, 25vw, 520px) }
 }
 #workspace-preview .sw-panel-header h2 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-#workspace-preview .sw-panel-body, #workspace-preview .sw-file-editor { grid-template-columns: minmax(0, 1fr) }
-#workspace-preview textarea { min-height: min(40vh, 360px) }
 .sw-file-dock .sw-panel-header { height: var(--workspace-header-height); padding: 0 16px }
 .sw-file-dock .sw-panel-body { padding: 18px 16px 28px }
 @media (max-width: 1039px) { .sw-file-dock { display: none } }
@@ -177,9 +175,14 @@ aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display:
 .sw-file-operation .sw-operation-actions button { margin: 0; padding: 5px 10px; font: inherit; font-size: 12px; border-radius: 5px }
 .sw-operation-error { color: #914534; overflow-wrap: anywhere }
 
-.sw-renderer-toolbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--paper) }
+.sw-renderer-toolbar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 36px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--paper) }
 .sw-renderer-modes { display: flex; gap: 2px }
 .sw-renderer-toolbar button, .sw-renderer-mode { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
 .sw-renderer-toolbar button:hover { background: var(--line); color: var(--ink) }
 .sw-renderer-toolbar button[aria-pressed=true] { background: #e6ecd9; color: #4f6d36 }
-.sw-renderer-content { flex: 1; min-height: 0; overflow: auto; padding: 18px 16px 28px }
+#workspace-preview .sw-file-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; gap: 0 }
+#workspace-preview .sw-file-editor > textarea { flex: 1; width: 100%; min-height: 0; resize: none; border: 0; border-radius: 0; margin: 0; padding: 16px; box-sizing: border-box; color: var(--ink); background: var(--surface); font: 13px/1.7 var(--mono); outline-offset: -2px }
+#workspace-preview .sw-file-editor > .formatted { flex: 1; min-height: 0; overflow: auto; padding: 16px }
+#workspace-preview .sw-file-editor > .sw-html-preview { flex: 1; min-height: 0; height: 100%; border: 0 }
+#workspace-preview .sw-file-editor > .sw-confirm { margin: 10px; flex: none }
+.sw-renderer-actions { display: flex; gap: 2px; margin-right: auto }

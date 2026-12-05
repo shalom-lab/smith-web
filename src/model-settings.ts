@@ -291,7 +291,7 @@ export class BrowserModelSettings {
       if (!current.ok) return current
       if (!current.data) return failure("此会话的提供方已删除，请切换模型。", 404)
       const info = this.view(current.data)
-      if (!info.hasKey) return failure("此提供方缺少 API Key，请打开连接设置。", 401)
+      if (!info.hasKey) return failure("此提供方缺少 API Key，请打开设置 → 模型连接。", 401)
       if (info.id !== legacyId && !info.models.includes(selection.modelName))
         return failure("此提供方已移除会话指定的模型，请切换模型。", 404)
       signal.throwIfAborted()

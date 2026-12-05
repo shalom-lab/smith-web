@@ -135,10 +135,10 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     setMenu({ kind: "tree", rows, parent, point })
   }
   const rootMenu = useContextMenu<HTMLDivElement>((_, point) => treeMenu(undefined, point))
-  function preview(path: string, useDraft = false) {
+  function preview(path: string) {
     if (!openPreviewWindow(path, async signal => {
       const current = tabs.items.find(t => t.path === path)
-      if (current && (useDraft || dirty(current))) return current.text
+      if (current && dirty(current)) return current.text
       return unwrap(await workspace.files.readText(path, signal)).text
     })) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
   }
@@ -342,35 +342,32 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     closeLabel="返回文件树" onClose={() => setFileHidden(true)}
     >
     {tabs.items.map(t => <div className="sw-panel-body sw-editor-page" key={t.path} hidden={t.path !== path} role="tabpanel" aria-label={t.path}>
-      <div className="sw-renderer-toolbar" role="toolbar" aria-label="文件查看方式">
-        {previewType(t.path) ? <div className="sw-renderer-modes" role="group" aria-label="预览与编辑">
-          <button type="button" aria-label="预览" title="预览" aria-pressed={!t.editing} disabled={busy}
-            onClick={() => tabs.update(t.path, v => ({ ...v, editing: false }))}><Icon name="eye" size={16}/></button>
-          <button type="button" aria-label={readonly ? "查看源码" : "编辑"} title={readonly ? "查看源码（只读）" : "编辑源码"} aria-pressed={t.editing} disabled={busy}
-            onClick={() => tabs.update(t.path, v => ({ ...v, editing: true }))}><Icon name="code" size={16}/></button>
-        </div> : <span className="sw-renderer-mode" title={readonly ? "只读文本" : "文本编辑"}><Icon name="code" size={16}/></span>}
-        {icon("在新窗口预览", "diagonal", () => preview(t.path, true))}
-      </div>
-      <div className="sw-renderer-content">
       <form className="sw-file-editor" onSubmit={e => { e.preventDefault(); void run(() => save(t)) }}>
+        <div className="sw-renderer-toolbar" role="toolbar" aria-label="文件查看方式">
+          {dirty(t) && !readonly && <div className="sw-renderer-actions">
+            <button type="submit" aria-label="保存文件" title="保存文件" disabled={busy || Boolean(t.conflict)}><Icon name="check" size={16}/></button>
+            <button type="button" aria-label="放弃修改" title="放弃修改" disabled={busy} onClick={() => {
+              if (confirmDiscard([t])) void run(async () => {
+                const result = await workspace.files.readText(t.path, scope.current.signal)
+                if (!result.ok && result.code === 404) { tabs.close(new Set([t.path])); return }
+                const latest = unwrap(result); tabs.open({ ...t, ...latest, savedText: latest.text, conflict: undefined })
+              })
+            }}><Icon name="x" size={16}/></button>
+            <button type="button" aria-label="下载草稿" title="下载草稿" onClick={() => downloadBlob(new Blob([t.text]), basename(t.path))}><Icon name="download" size={16}/></button>
+          </div>}
+          {previewType(t.path) ? <div className="sw-renderer-modes" role="group" aria-label="预览与编辑">
+            <button type="button" aria-label="预览" title="预览" aria-pressed={!t.editing} disabled={busy}
+              onClick={() => tabs.update(t.path, v => ({ ...v, editing: false }))}><Icon name="eye" size={16}/></button>
+            <button type="button" aria-label={readonly ? "查看源码" : "编辑"} title={readonly ? "查看源码（只读）" : "编辑源码"} aria-pressed={t.editing} disabled={busy}
+              onClick={() => tabs.update(t.path, v => ({ ...v, editing: true }))}><Icon name="code" size={16}/></button>
+          </div> : <span className="sw-renderer-mode" title={readonly ? "只读文本" : "文本编辑"}><Icon name="code" size={16}/></span>}
+        </div>
         {t.editing || !previewType(t.path) ? <textarea aria-label="文件内容" value={t.text} disabled={busy} readOnly={readonly} spellCheck={false}
           onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice("") }}/> : <FilePreview path={t.path} text={t.text}/>}
-        {dirty(t) && !readonly && <div className="sw-actions">
-          <button type="submit" className="sw-primary" disabled={busy || Boolean(t.conflict)}>保存文件</button>
-          <button type="button" className="sw-secondary" disabled={busy} onClick={() => {
-            if (confirmDiscard([t])) void run(async () => {
-              const result = await workspace.files.readText(t.path, scope.current.signal)
-              if (!result.ok && result.code === 404) { tabs.close(new Set([t.path])); return }
-              const latest = unwrap(result); tabs.open({ ...t, ...latest, savedText: latest.text, conflict: undefined })
-            })
-          }}>放弃修改</button>
-          <button type="button" className="sw-secondary" onClick={() => downloadBlob(new Blob([t.text]), basename(t.path))}>下载草稿</button>
-        </div>}
         {t.conflict && <div className="sw-confirm"><p>{t.conflict === "missing" ? "原文件已移除，当前内容已保留。" : "文件已在别处更改，当前修改已保留。"}</p>
           {!readonly && <button type="button" className="sw-secondary" disabled={busy} onClick={() => void run(() => begin("saveAs", [], "", t))}>另存为新文件</button>}</div>}
       </form>
       {!docked && feedback}
-      </div>
     </div>)}
   </Drawer>}
   {menu && <PopupMenu point={menu.point} label={menu.kind === "tabs" ? "标签页操作" : "文件操作"} close={() => setMenu(undefined)}>
