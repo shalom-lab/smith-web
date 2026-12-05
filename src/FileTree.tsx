@@ -16,8 +16,8 @@ interface Props {
   onMenu(entry: WorkspaceEntry, point: MenuPoint): void
 }
 
-export function TreeRename({ entry, value, change, save, cancel, busy, error }: {
-  entry: WorkspaceEntry; value: string; busy: boolean; error: string
+export function TreeEntryInput({ kind, rename = false, value, change, save, cancel, busy, error }: {
+  kind: WorkspaceEntry["kind"]; rename?: boolean; value: string; busy: boolean; error: string
   change(name: string): void; save(): void; cancel(): void
 }) {
   const field = useRef<HTMLInputElement>(null)
@@ -26,20 +26,20 @@ export function TreeRename({ entry, value, change, save, cancel, busy, error }: 
     const input = field.current!
     input.focus()
     const dot = input.value.lastIndexOf(".")
-    input.setSelectionRange(0, entry.kind === "file" && dot > 0 ? dot : input.value.length)
-  }, [entry.path, entry.kind])
-  return <form className="sw-tree-rename" aria-label="重命名" onSubmit={e => { e.preventDefault(); if (!busy) save() }}
+    input.setSelectionRange(0, rename && kind === "file" && dot > 0 ? dot : input.value.length)
+  }, [kind, rename])
+  return <form className="sw-entry-input" aria-label={rename ? "重命名" : kind === "file" ? "新建文件" : "新建目录"} onSubmit={e => { e.preventDefault(); if (!busy) save() }}
     onKeyDown={e => {
       if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
         if (e.key === "Enter") e.preventDefault()
         e.stopPropagation()
       } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!busy) cancel() }
     }}>
-    <div className="sw-rename-row"><Icon name={entry.kind === "directory" ? "folder" : "file"} size={15}/>
-      <input ref={field} aria-label="新名称" aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+    <div className="sw-entry-row"><Icon name={kind === "directory" ? "folder" : "file"} size={15}/>
+      <input ref={field} aria-label={rename ? "新名称" : kind === "file" ? "文件名称" : "目录名称"} placeholder={rename ? undefined : kind === "file" ? "文件名称" : "目录名称"} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
         autoComplete="off" spellCheck={false} value={value} readOnly={busy} onChange={e => change(e.target.value)}/>
-      <button type="submit" aria-label="确认重命名" title="确认重命名（Enter）" disabled={busy || !value.trim()}><Icon name="check" size={14}/></button>
-      <button type="button" aria-label="取消重命名" title="取消重命名（Esc）" disabled={busy} onClick={cancel}><Icon name="x" size={14}/></button>
+      <button type="submit" aria-label={rename ? "确认重命名" : "确认创建"} title="确认（Enter）" disabled={busy || !value.trim()}><Icon name="check" size={14}/></button>
+      <button type="button" aria-label={rename ? "取消重命名" : "取消创建"} title="取消（Esc）" disabled={busy} onClick={cancel}><Icon name="x" size={14}/></button>
     </div>
     {error && <small id={errorId} role="alert">{error}</small>}
   </form>

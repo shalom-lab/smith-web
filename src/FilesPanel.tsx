@@ -5,7 +5,7 @@ import type { WebWorkspace } from "./workspaces"
 import { Drawer } from "./Panels"
 import { Icon, type IconName } from "./Icons"
 import { PopupMenu, SidebarRow, useContextMenu, type MenuPoint } from "./SidebarRow"
-import { FileTree, TreeRename } from "./FileTree"
+import { FileTree, TreeEntryInput } from "./FileTree"
 import { FilePreview } from "./Preview"
 import { openPreviewWindow } from "./preview-window"
 import { downloadBlob, downloadEntries } from "./file-download"
@@ -232,7 +232,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     return <button onClick={() => { setMenu(undefined); setError(""); setNotice(""); action() }}>{label}</button>
   }
   const fileOpen = Boolean(tab && !fileHidden)
-  const panelError = (operation?.kind === "rename" ? "" : error) || readError
+  const panelError = (!operation ? error : "") || readError
   const feedback = <>{panelError && <p className="sw-error" role="alert">{panelError}</p>}
     {notice && <p className="sw-notice" role="status">{notice}</p>}</>
 
@@ -275,17 +275,36 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   const listed = menu && menu.kind !== "tabs" ? menu.rows : []
   const count = listed.length > 1 ? " " + listed.length + " 项" : ""
   const op = (kind: Operation["kind"]) => { if (menu && menu.kind !== "tabs") void run(() => begin(kind, menu.rows, menu.parent)) }
-  const form = operation?.kind === "rename" ? <TreeRename entry={operation.rows[0]} value={target}
-    busy={busy} error={error} change={name => { setTarget(name); setError("") }}
-    cancel={() => { setOperation(undefined); setError("") }} save={() => void run(() => perform(operation))}/>
-    : operation && <form className="sw-confirm sw-file-prompt" onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); setOperation(undefined) } }} onSubmit={e => { e.preventDefault(); void run(() => perform(operation)) }}>
-        {operation.kind === "delete" ? <p>确定删除{operation.rows.length === 1 ? "「" + operation.rows[0].path + "」" : operation.rows.length + " 项"}及其内容？</p> :
-          <label className="sw-field">{operation.kind === "file" || operation.kind === "mkdir" ? "在 " + (operation.parent || "根目录") + " 新建"
-            : operation.batch ? "目标目录（留空为根目录）" : "目标路径"}
-            <input autoFocus required={!operation.batch} value={target} disabled={busy} onChange={e => setTarget(e.target.value)}/></label>}
-        <button type="submit" className="sw-secondary" disabled={busy}>{operation.kind === "delete" ? "确认删除" : "确定"}</button>
-        <button type="button" className="sw-secondary" disabled={busy} onClick={() => setOperation(undefined)}>取消</button>
-      </form>
+  const entryOperation = operation && ["file", "mkdir", "rename"].includes(operation.kind) ? operation : undefined
+  const operationTitle = operation?.kind === "copy" ? "复制" : operation?.kind === "move" ? "移动" : operation?.kind === "saveAs" ? "另存为" : "删除"
+  const form = entryOperation ? <TreeEntryInput key={entryOperation.kind + entryOperation.parent + (entryOperation.rows[0]?.path ?? "")}
+    kind={entryOperation.kind === "mkdir" ? "directory" : entryOperation.rows[0]?.kind ?? "file"}
+    rename={entryOperation.kind === "rename"} value={target} busy={busy} error={error}
+    change={name => { setTarget(name); setError("") }}
+    cancel={() => { setOperation(undefined); setError("") }} save={() => void run(() => perform(entryOperation))}/>
+    : operation && <form className="sw-confirm sw-file-operation" aria-label={operationTitle}
+      onKeyDown={e => {
+        if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); setOperation(undefined); setError("") }
+        if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault()
+      }}
+      onSubmit={e => { e.preventDefault(); void run(() => perform(operation)) }}>
+      <div className="sw-operation-heading"><Icon name={operation.kind === "delete" ? "trash" : operation.kind === "copy" ? "copy" : "move"} size={16}/>
+        <strong>{operationTitle}{operation.rows.length > 1 ? " " + operation.rows.length + " 项" : ""}</strong>
+        <button type="button" className="sw-tree-tool" aria-label="取消操作" title="取消（Esc）" disabled={busy}
+          onClick={() => { setOperation(undefined); setError("") }}><Icon name="x" size={14}/></button></div>
+      <p className="sw-operation-source" title={operation.tab?.path ?? operation.rows.map(r => r.path).join("\n")}>
+        {operation.tab?.path ?? (operation.rows.length === 1 ? operation.rows[0].path : operation.rows.map(r => basename(r.path)).join("、"))}</p>
+      {operation.kind === "delete" ? <p className="sw-operation-note">删除后无法恢复{operation.rows.some(r => r.kind === "directory") ? "，包含目录内的文件" : ""}。</p>
+        : <label className="sw-operation-target">{operation.batch ? "目标目录" : "目标路径"}
+          <input autoFocus required={!operation.batch} value={target} disabled={busy} aria-invalid={Boolean(error)}
+            placeholder={operation.batch ? "留空为根目录" : "相对于工作区的路径"}
+            onChange={e => { setTarget(e.target.value); setError("") }}/></label>}
+      {error && <small className="sw-operation-error" role="alert">{error}</small>}
+      <div className="sw-operation-actions"><button type="button" className="sw-secondary" disabled={busy}
+        onClick={() => { setOperation(undefined); setError("") }}>取消</button>
+        <button type="submit" className={operation.kind === "delete" ? "sw-danger" : "sw-primary"} disabled={busy}>
+          {busy ? "处理中…" : operation.kind === "delete" ? "确认删除" : "确定"}</button></div>
+    </form>
   const inline = operation && ["file", "mkdir", "rename"].includes(operation.kind) ? { form,
     parent: operation.kind === "rename" ? parentOf(operation.rows[0].path) : operation.parent,
     path: operation.kind === "rename" ? operation.rows[0].path : undefined } : undefined

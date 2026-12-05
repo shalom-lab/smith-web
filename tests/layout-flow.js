@@ -139,10 +139,19 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   await until(() => editor()?.value === saved, "Downloading an edit overwrote the workspace file")
   const command = async (name, value) => {
     await fileAction(name, name === "新建目录" ? null : undefined)
-    if (value !== undefined) setValue(await until(() => elements("form.sw-confirm input")[0], "Missing target input"), value)
-    await click(name === "删除" ? "确认删除" : "确定")
+    if (value !== undefined) setValue(await until(() => elements(".sw-entry-input input,form.sw-confirm input")[0], "Missing target input"), value)
+    await click(name === "删除" ? "确认删除" : name === "新建目录" ? "确认创建" : "确定")
     await until(() => !elements("form.sw-confirm").length, "File operation failed: " + name)
   }
+  await fileAction("新建文件", null)
+  const create = await until(() => elements('input[aria-label="文件名称"]')[0], "Missing inline file creation")
+  expect(create.closest("form").getBoundingClientRect().height <= 36, "New file expanded into a card")
+  setValue(create, "hello.txt")
+  await click("确认创建")
+  await until(() => elements(".sw-entry-input [role=alert]").length, "Duplicate file did not report its error inline")
+  await click("取消创建")
+  expect(button("hello.txt"), "Cancelling duplicate creation removed the file")
+  await click("旅行笔记.md")
   await command("复制")
   await until(() => button("旅行笔记 (1).md"), "Copy lost its extension")
   await command("新建目录", "archive")
@@ -217,8 +226,20 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   modifier(button("upload-a.bin"), { ctrlKey: true })
   modifier(uploaded, { shiftKey: true })
   expect(!doc().querySelector("#workspace-preview"), "Range selection opened a tab")
-  await fileAction("下载 2 项", "docs/upload-a.bin")
-  await until(() => button("upload-a.bin"), "ZIP export did not finish")
+  const downloadClick = hostWindow.HTMLAnchorElement.prototype.click
+  let zipStarted = false
+  hostWindow.HTMLAnchorElement.prototype.click = function() {
+    if (this.download.endsWith(".zip")) zipStarted = true
+    return downloadClick.call(this)
+  }
+  try {
+    await fileAction("下载 2 项", "docs/upload-a.bin")
+    await until(() => {
+      const error = doc().querySelector("#workspace-files [role=alert]")
+      if (error) throw new Error(error.textContent)
+      return zipStarted
+    }, "ZIP export did not finish")
+  } finally { hostWindow.HTMLAnchorElement.prototype.click = downloadClick }
   await fileAction("移动 2 项", "docs/upload-b.txt")
   setValue(elements("form.sw-confirm input")[0], "archive")
   await click("确定")

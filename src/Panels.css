@@ -152,15 +152,27 @@ aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display:
 #workspace-files .sw-file-list { flex: 1 }
 .chat-action-list > small { margin: 4px 8px; color: var(--muted); overflow-wrap: anywhere }
 
-.sw-file-list .sw-file-prompt { padding: 6px; border: 0; background: var(--paper) }
-.sw-file-prompt input { min-width: 0; width: 100% }
 
-.sw-rename-row { display: flex; align-items: center; gap: 3px; min-width: 0; min-height: 32px; padding-inline: 5px; background: var(--paper); border-radius: 5px }
-.sw-rename-row > svg { flex: none; color: var(--muted) }
-.sw-rename-row input { flex: 1; min-width: 0; width: 0; height: 26px; padding: 0 5px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 4px }
-.sw-rename-row input:focus { outline: 1px solid #648747; border-color: #648747 }
-.sw-rename-row input[aria-invalid=true] { border-color: #a65340 }
-.sw-rename-row button { display: grid; place-items: center; flex: none; width: 24px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
-.sw-rename-row button[type=submit] { color: #47633a }
-.sw-rename-row button:hover { background: var(--line); color: var(--ink) }
-.sw-tree-rename small { display: block; padding: 3px 6px; overflow-wrap: anywhere; color: #914534 }
+.sw-entry-row { display: flex; align-items: center; gap: 3px; min-width: 0; min-height: 32px; padding-inline: 5px; background: var(--paper); border-radius: 5px }
+.sw-entry-row > svg { flex: none; color: var(--muted) }
+.sw-entry-row input { flex: 1; min-width: 0; width: 0; height: 26px; padding: 0 5px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 4px }
+.sw-entry-row input:focus { outline: 1px solid #648747; border-color: #648747 }
+.sw-entry-row input[aria-invalid=true] { border-color: #a65340 }
+.sw-entry-row button { display: grid; place-items: center; flex: none; width: 24px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
+.sw-entry-row button[type=submit] { color: #47633a }
+.sw-entry-row button:hover { background: var(--line); color: var(--ink) }
+.sw-entry-input small { display: block; padding: 3px 6px; overflow-wrap: anywhere; color: #914534 }
+
+#workspace-files .sw-file-operation { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); min-width: 0; display: grid; gap: 10px }
+.sw-operation-heading { display: flex; align-items: center; gap: 6px; font-size: 13px }
+.sw-operation-heading strong { flex: 1 }
+.sw-operation-heading .sw-tree-tool { margin: 0 }
+#workspace-files .sw-operation-source { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.5 }
+#workspace-files .sw-operation-note { margin: 0; font-size: 12px; line-height: 1.5 }
+.sw-operation-target { display: grid; gap: 5px; font-size: 12px; color: var(--muted) }
+.sw-operation-target input { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--ink); font: inherit }
+.sw-operation-target input:focus { outline: 1px solid #648747; border-color: #648747 }
+.sw-operation-target input[aria-invalid=true] { border-color: #a65340 }
+.sw-operation-actions { display: flex; justify-content: flex-end; gap: 6px }
+.sw-file-operation .sw-operation-actions button { margin: 0; padding: 5px 10px; font: inherit; font-size: 12px; border-radius: 5px }
+.sw-operation-error { color: #914534; overflow-wrap: anywhere }

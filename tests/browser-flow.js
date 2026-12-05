@@ -42,8 +42,8 @@ async function fileAction(label, path, tab = false) {
 
 async function createFile(path, text) {
   await fileAction("新建文件", null)
-  setValue(elements("form.sw-confirm input")[0], path)
-  await click("确定")
+  setValue(elements('input[aria-label="文件名称"]')[0], path)
+  await click("确认创建")
   const editor = await until(() => elements('[role="tabpanel"]').find(el => el.getAttribute("aria-label") === path)?.querySelector("textarea"), "Missing new editor")
   if (text) {
     setValue(editor, text)
