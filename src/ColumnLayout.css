@@ -18,3 +18,7 @@
 
 .column-swap { position: absolute; left: 50%; top: 3px; transform: translateX(-50%); z-index: 6; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--muted); cursor: pointer }
 .column-swap:hover, .column-swap:focus-visible { color: var(--ink); background: #edf1e4; border-color: #87ac52 }
+@media (hover: hover) and (pointer: fine) {
+  .column-swap { opacity: 0; pointer-events: none }
+  .column-boundary:hover .column-swap, .column-boundary:focus-within .column-swap { opacity: 1; pointer-events: auto }
+}
