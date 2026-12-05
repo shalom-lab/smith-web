@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import type { Project, SessionMeta, WorkspaceMount } from "smith-agent-harness"
 import type { WebHost } from "./host"
 import { Icon } from "./Icons"
@@ -82,7 +82,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
     }) ?? []
   }, [rows, query, filter, usage])
   const row = filtered.find(item => item.id === id) ?? filtered[0]
-  useEffect(() => { setAction(value => value === "create" ? value : undefined); setError(""); setTarget("") }, [row?.id])
+  useLayoutEffect(() => { setAction(value => value === "create" ? value : undefined); setError(""); setTarget("") }, [row?.id])
   const links = usage.get(row?.id ?? "") ?? empty
   const used = Boolean(links.projects.length || links.sessions.length)
   const blocked = links.projects.some(({ project }) => project.archived) ||
