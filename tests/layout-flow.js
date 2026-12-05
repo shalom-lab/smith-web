@@ -45,6 +45,8 @@ export async function verifySidebar({ frame, doc, button, click, reload, expect,
 // files from this disposable browser's download directory to verify their exact bytes.
 export async function verifyFiles({ createFile, fileAction, frame, doc, elements, setValue, click, button, reload, expect, until }) {
   const editor = () => elements(".sw-file-editor textarea")[0]
+  expect(elements('.sw-renderer-toolbar button[aria-label="编辑"],.sw-renderer-toolbar button[aria-label="预览"]').length === 0 &&
+    editor()?.value === "Hello from Smith", "Plain text should use a single editor mode")
   const path = "docs/旅行笔记.md"
   const saved = "保存于工作区的正文"
   const edited = "第一行，Smith。\n第二行 🧭\n"
@@ -131,6 +133,10 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
     } catch (error) { if (error.name !== "NotFoundError") throw error }
   }
   expect(copies.length === 1 && copies[0] === saved, "Private file was not written to its own OPFS workspace")
+  const toolbar = elements(".sw-renderer-toolbar")[0]
+  expect(toolbar && !toolbar.closest("header") && !preview.querySelector("header [aria-label=编辑]") &&
+    elements('.sw-renderer-toolbar [aria-pressed=true]')[0]?.getAttribute("aria-label") === "编辑",
+    "File mode controls must be inside the renderer")
   setValue(editor(), edited)
   // Capture the handles returned by real browser windows so the runner can inspect and close them.
   const hostWindow = frame.contentWindow
@@ -244,8 +250,7 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
     }, "Detached HTML did not use the isolated preview")
   } finally { frame.contentWindow.open = openReport; report?.close() }
   await click("hello.txt")
-  await click("编辑")
-  setValue(editor(), "keep this draft")
+  setValue(await until(editor, "Plain text editor did not open"), "keep this draft")
   await click("page.html")
   expect(elements('[role="tab"]').length === 2 && elements('iframe[title="HTML 预览"]').length, "Switching lost tabs or preview mode")
   const confirm = hostWindow.confirm

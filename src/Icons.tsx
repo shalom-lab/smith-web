@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react"
 
 const paths = {
+  eye: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  code: "m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18",
   swap: "M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4",
   copy: "M8 7h12v14H8zM16 7V3H4v14h4",
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",

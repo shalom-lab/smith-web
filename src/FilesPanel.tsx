@@ -7,7 +7,7 @@ import { Drawer } from "./Panels"
 import { Icon, type IconName } from "./Icons"
 import { PopupMenu, SidebarRow, useContextMenu, type MenuPoint } from "./SidebarRow"
 import { FileTree, TreeEntryInput } from "./FileTree"
-import { FilePreview } from "./Preview"
+import { FilePreview, previewType } from "./Preview"
 import { openPreviewWindow } from "./preview-window"
 import { downloadBlob, downloadEntries } from "./file-download"
 import { basename, dirty, inside, join, parentOf, reconcile, useFileTabs, type FileTab, type FileTabs } from "./file-tabs"
@@ -340,11 +340,20 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   </Drawer>
   {fileOpen && tab && <Drawer title="文件预览" tabs={tabBar} id="workspace-preview" icon="file" docked={docked} open={open}
     closeLabel="返回文件树" onClose={() => setFileHidden(true)}
-    actions={<>{!readonly && <button type="button" className="sw-editor-mode" disabled={busy} onClick={() => tabs.update(tab.path, t => ({ ...t, editing: !t.editing }))}>{tab.editing ? "预览" : "编辑"}</button>}
-      {icon("在新窗口预览", "diagonal", () => preview(tab.path, true))}</>}>
+    >
     {tabs.items.map(t => <div className="sw-panel-body sw-editor-page" key={t.path} hidden={t.path !== path} role="tabpanel" aria-label={t.path}>
+      <div className="sw-renderer-toolbar" role="toolbar" aria-label="文件查看方式">
+        {previewType(t.path) ? <div className="sw-renderer-modes" role="group" aria-label="预览与编辑">
+          <button type="button" aria-label="预览" title="预览" aria-pressed={!t.editing} disabled={busy}
+            onClick={() => tabs.update(t.path, v => ({ ...v, editing: false }))}><Icon name="eye" size={16}/></button>
+          <button type="button" aria-label={readonly ? "查看源码" : "编辑"} title={readonly ? "查看源码（只读）" : "编辑源码"} aria-pressed={t.editing} disabled={busy}
+            onClick={() => tabs.update(t.path, v => ({ ...v, editing: true }))}><Icon name="code" size={16}/></button>
+        </div> : <span className="sw-renderer-mode" title={readonly ? "只读文本" : "文本编辑"}><Icon name="code" size={16}/></span>}
+        {icon("在新窗口预览", "diagonal", () => preview(t.path, true))}
+      </div>
+      <div className="sw-renderer-content">
       <form className="sw-file-editor" onSubmit={e => { e.preventDefault(); void run(() => save(t)) }}>
-        {t.editing && !readonly ? <textarea aria-label="文件内容" value={t.text} disabled={busy} spellCheck={false}
+        {t.editing || !previewType(t.path) ? <textarea aria-label="文件内容" value={t.text} disabled={busy} readOnly={readonly} spellCheck={false}
           onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice("") }}/> : <FilePreview path={t.path} text={t.text}/>}
         {dirty(t) && !readonly && <div className="sw-actions">
           <button type="submit" className="sw-primary" disabled={busy || Boolean(t.conflict)}>保存文件</button>
@@ -361,6 +370,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
           {!readonly && <button type="button" className="sw-secondary" disabled={busy} onClick={() => void run(() => begin("saveAs", [], "", t))}>另存为新文件</button>}</div>}
       </form>
       {!docked && feedback}
+      </div>
     </div>)}
   </Drawer>}
   {menu && <PopupMenu point={menu.point} label={menu.kind === "tabs" ? "标签页操作" : "文件操作"} close={() => setMenu(undefined)}>

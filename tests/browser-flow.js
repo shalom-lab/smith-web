@@ -512,7 +512,7 @@ async function main() {
   await click("批准执行")
   await until(() => contains("File saved.") && !button("停止生成"), "File write failed after approval")
   await click("hello.txt")
-  await until(() => elements(".sw-file-editor pre").some(el => el.textContent === "Hello from Smith"), "File editor disagrees with tool output")
+  await until(() => elements(".sw-file-editor textarea").some(el => el.value === "Hello from Smith"), "File editor disagrees with tool output")
   await verifyFiles({ createFile, fileAction, frame, doc, elements, setValue, click, button, reload, expect, until })
   await click("收起工作区")
   await send("read fixture")

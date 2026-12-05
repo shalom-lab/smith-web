@@ -6,6 +6,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
 import test from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
 
 const dist = new URL("../dist/", import.meta.url)
 const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" }
@@ -266,7 +267,14 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
     await Promise.race([completed.promise, exited, timeout])
     assert.deepEqual(await readFile(join(downloads, "旅行笔记.md")), Buffer.from("第一行，Smith。\n第二行 🧭\n"))
     assert.equal((await readFile(join(downloads, "空白.txt"))).length, 0)
-    const zipName = (await readdir(downloads)).find(name => name.endsWith(".zip"))
+    // Chrome finishes downloads asynchronously after the page reports completion.
+    let zipName
+    const deadline = Date.now() + 5000
+    do {
+      zipName = (await readdir(downloads)).find(name => name.endsWith(".zip"))
+      if (zipName) break
+      await delay(100)
+    } while (Date.now() < deadline)
     assert.ok(zipName, "Missing multi-file ZIP download")
     const zip = await readFile(join(downloads, zipName))
     for (const [name, bytes] of [["docs/upload-a.bin", Buffer.from([0, 255, 19])], ["docs/upload-b.txt", Buffer.from("second upload")]]) {

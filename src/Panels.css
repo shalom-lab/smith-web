@@ -137,14 +137,14 @@
 .sw-tabs { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: thin }
 .sw-tab { display: inline-flex; align-items: center; border-bottom: 2px solid transparent; flex: none }
 .sw-tab.active { border-color: #799c40; background: #edf1e4 }
-.sw-tab [role=tab], .sw-editor-mode { display: flex; align-items: center; gap: 4px; padding: 6px; border: 0; background: transparent; color: var(--ink) }
+.sw-tab [role=tab] { display: flex; align-items: center; gap: 4px; padding: 6px; border: 0; background: transparent; color: var(--ink) }
 .sw-tab [role=tab] span { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .sw-tab [role=tab] i { background: #52703e; width: 6px; height: 6px; border-radius: 50% }
 .sw-tab .sw-tree-tool { width: 20px }
 #workspace-preview:not([hidden]) { flex-direction: column; overflow: hidden }
 aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display: flex }
 #workspace-preview .sw-panel-header { flex: none }
-#workspace-preview .sw-editor-page { min-height: 0; overflow: auto; align-content: start }
+#workspace-preview .sw-editor-page { flex: 1; min-height: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden }
 #workspace-preview .sw-editor-page[hidden] { display: none }
 .sw-file-editor > pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
 .sw-file-list { min-height: 10rem }
@@ -176,3 +176,10 @@ aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display:
 .sw-operation-actions { display: flex; justify-content: flex-end; gap: 6px }
 .sw-file-operation .sw-operation-actions button { margin: 0; padding: 5px 10px; font: inherit; font-size: 12px; border-radius: 5px }
 .sw-operation-error { color: #914534; overflow-wrap: anywhere }
+
+.sw-renderer-toolbar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--paper) }
+.sw-renderer-modes { display: flex; gap: 2px }
+.sw-renderer-toolbar button, .sw-renderer-mode { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
+.sw-renderer-toolbar button:hover { background: var(--line); color: var(--ink) }
+.sw-renderer-toolbar button[aria-pressed=true] { background: #e6ecd9; color: #4f6d36 }
+.sw-renderer-content { flex: 1; min-height: 0; overflow: auto; padding: 18px 16px 28px }
