@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react"
+import { useEffect, useRef, useState, useId, type MouseEvent, type ReactNode } from "react"
 import type { WorkspaceEntry } from "smith-agent-harness"
 import type { WebWorkspace } from "./workspaces"
 import { SidebarRow, type MenuPoint } from "./SidebarRow"
@@ -14,6 +14,35 @@ interface Props {
   onPick(entry: WorkspaceEntry, event: MouseEvent<HTMLButtonElement>): void
   inline?: { parent: string; path?: string; form: ReactNode }
   onMenu(entry: WorkspaceEntry, point: MenuPoint): void
+}
+
+export function TreeRename({ entry, value, change, save, cancel, busy, error }: {
+  entry: WorkspaceEntry; value: string; busy: boolean; error: string
+  change(name: string): void; save(): void; cancel(): void
+}) {
+  const field = useRef<HTMLInputElement>(null)
+  const errorId = useId()
+  useEffect(() => {
+    const input = field.current!
+    input.focus()
+    const dot = input.value.lastIndexOf(".")
+    input.setSelectionRange(0, entry.kind === "file" && dot > 0 ? dot : input.value.length)
+  }, [entry.path, entry.kind])
+  return <form className="sw-tree-rename" aria-label="重命名" onSubmit={e => { e.preventDefault(); if (!busy) save() }}
+    onKeyDown={e => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+        if (e.key === "Enter") e.preventDefault()
+        e.stopPropagation()
+      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!busy) cancel() }
+    }}>
+    <div className="sw-rename-row"><Icon name={entry.kind === "directory" ? "folder" : "file"} size={15}/>
+      <input ref={field} aria-label="新名称" aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+        autoComplete="off" spellCheck={false} value={value} readOnly={busy} onChange={e => change(e.target.value)}/>
+      <button type="submit" aria-label="确认重命名" title="确认重命名（Enter）" disabled={busy || !value.trim()}><Icon name="check" size={14}/></button>
+      <button type="button" aria-label="取消重命名" title="取消重命名（Esc）" disabled={busy} onClick={cancel}><Icon name="x" size={14}/></button>
+    </div>
+    {error && <small id={errorId} role="alert">{error}</small>}
+  </form>
 }
 
 export function FileTree(props: Props) {
@@ -34,18 +63,17 @@ export function FileTree(props: Props) {
   const inline = props.inline?.parent === directory ? props.inline : undefined
   if (!entries.length && !inline) return <p>{directory || workspace.kind === "directory" ? "此目录为空。" : "工作区里还没有文件。"}</p>
   return <ul>{inline && !inline.path && <li>{inline.form}</li>}{entries.map(entry => {
-    if (inline?.path === entry.path) return <li key={entry.path}>{inline.form}</li>
     const folder = entry.kind === "directory"
     const open = folder && props.expanded.has(entry.path)
     const selected = props.selected.has(entry.path)
     return <li key={entry.path}>
-      <div className={"sw-tree-row" + (selected ? " selected" : "")}>
+      {inline?.path === entry.path ? inline.form : <div className={"sw-tree-row" + (selected ? " selected" : "")}>
         <SidebarRow data-path={entry.path} data-kind={entry.kind} openMenu={(_, point) => props.onMenu(entry, point)} className="sw-tree-label" title={entry.path} type="button" disabled={props.busy}
           aria-expanded={folder ? open : undefined} aria-pressed={selected} onClick={event => props.onPick(entry, event)}>
           {folder && <Icon name="chevron" size={11}/>}
           <Icon name={folder ? "folder" : "file"} size={15}/><span>{entry.path.split("/").at(-1)}</span>
         </SidebarRow>
-      </div>
+      </div>}
       {open && <FileTree {...props} directory={entry.path}/>}
     </li>
   })}</ul>

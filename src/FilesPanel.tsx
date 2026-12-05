@@ -4,8 +4,8 @@ import type { WebHost } from "./host"
 import type { WebWorkspace } from "./workspaces"
 import { Drawer } from "./Panels"
 import { Icon, type IconName } from "./Icons"
-import { PopupMenu, SidebarRow, type MenuPoint } from "./SidebarRow"
-import { FileTree } from "./FileTree"
+import { PopupMenu, SidebarRow, useContextMenu, type MenuPoint } from "./SidebarRow"
+import { FileTree, TreeRename } from "./FileTree"
 import { FilePreview } from "./Preview"
 import { openPreviewWindow } from "./preview-window"
 import { downloadBlob, downloadEntries } from "./file-download"
@@ -17,7 +17,7 @@ interface FilesProps {
   tabCache: Map<string, FileTabs>; open: boolean; docked: boolean; switching: boolean
   onClose(): void; onSelectMount(id: string): void; onBrowserWorkspace(): void; onOpenDirectory(): Promise<void>
 }
-type Menu = { point: MenuPoint } & ({ kind: "tabs"; path: string } | { kind: "tree" | "add"; rows: WorkspaceEntry[]; parent: string })
+type Menu = { point: MenuPoint } & ({ kind: "tabs"; path: string } | { kind: "tree"; rows: WorkspaceEntry[]; parent: string })
 type Operation = { kind: "file" | "mkdir" | "rename" | "move" | "copy" | "delete" | "saveAs"; rows: WorkspaceEntry[]; parent: string; batch?: boolean; tab?: FileTab }
 function topEntries(rows: WorkspaceEntry[]) {
   const folders = new Set(rows.filter(r => r.kind === "directory").map(r => r.path))
@@ -123,14 +123,16 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       tabs.open({ path: entry.path, ...file, savedText: file.text, editing: false }); setFileHidden(false)
     })
   }
-  function treeMenu(entry: WorkspaceEntry | undefined, point: MenuPoint, add = false) {
+  function treeMenu(entry: WorkspaceEntry | undefined, point: MenuPoint) {
     if (busy) return
     const rows = entry ? selection.some(r => r.path === entry.path) ? selection : [entry] : []
-    if (!add) { select(rows); if (rows.length <= 1) anchor.current = entry?.path ?? "" }
+    select(rows)
+    if (rows.length <= 1) anchor.current = entry?.path ?? ""
     setOperation(undefined)
     const parent = entry?.kind === "directory" ? entry.path : parentOf(entry?.path ?? "")
-    setMenu({ kind: add ? "add" : "tree", rows, parent, point })
+    setMenu({ kind: "tree", rows, parent, point })
   }
+  const rootMenu = useContextMenu<HTMLDivElement>((_, point) => treeMenu(undefined, point))
   function preview(path: string, useDraft = false) {
     if (!openPreviewWindow(path, async signal => {
       const current = tabs.items.find(t => t.path === path)
@@ -175,6 +177,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       }
       reveal(dest)
     } else {
+      if (op.kind === "rename" && target === basename(op.rows[0].path)) { setOperation(undefined); return }
       if (op.kind === "rename" && (!target || target.includes("/"))) throw new Error("请输入单个名称")
       if (op.kind === "delete" && !confirmDiscard(tabs.items.filter(t => op.rows.some(r => inside(t.path, r.path))))) return
       const pending = [...op.rows]
@@ -185,7 +188,8 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
         const dest = op.kind === "rename" ? join(parentOf(source), target) : batch ? join(target, basename(source)) : target
         const type = op.kind === "rename" ? "move" : op.kind
         if (type === "move" && tabs.items.some(t => inside(t.path, dest) && !inside(t.path, source))) {
-          select(pending); setOperation(undefined)
+          select(pending)
+          if (op.kind !== "rename") setOperation(undefined)
           throw new Error("目标位置已有打开的标签页，请先处理：" + dest)
         }
         const result = await workspace.manage(type === "delete" ? { type, path: source } : { type, path: source, destination: dest })
@@ -224,32 +228,29 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   function icon(label: string, name: IconName, act: (e: MouseEvent<HTMLButtonElement>) => void) {
     return <button type="button" className="sw-tree-tool" disabled={busy} aria-label={label} title={label} onClick={act}><Icon name={name} size={16}/></button>
   }
-  const tools = selecting ? <button className="sw-editor-mode" onClick={() => setSelecting(false)}>完成多选</button> : !readonly && icon("添加文件或目录", "plus", e => {
-    const b = e.currentTarget.getBoundingClientRect()
-    treeMenu(selection.length === 1 ? selection[0] : undefined, { x: b.left, y: b.bottom }, true)
-  })
   function menuButton(label: string, action: () => void) {
     return <button onClick={() => { setMenu(undefined); setError(""); setNotice(""); action() }}>{label}</button>
   }
   const fileOpen = Boolean(tab && !fileHidden)
-  const feedback = <>{(error || readError) && <p className="sw-error" role="alert">{error || readError}</p>}
+  const panelError = (operation?.kind === "rename" ? "" : error) || readError
+  const feedback = <>{panelError && <p className="sw-error" role="alert">{panelError}</p>}
     {notice && <p className="sw-notice" role="status">{notice}</p>}</>
 
   const location = native ? !workspace.connected ? "本地文件夹 · 待连接" : readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"
   const sourceBar = <div className="sw-workspace-source">
-    {(project || mounts.length > 1) && mount ? <select aria-label="项目目录" title={mount.label + " · " + location} value={mount.id} disabled={busy || switching}
+    {(project || mounts.length > 1) && mount ? <select aria-label="项目目录" title={mount.label + " · " + (mount.mode === "read-only" ? "只读" : "可读写") + " · " + location} value={mount.id} disabled={busy || switching}
       onChange={event => onSelectMount(event.target.value)}>{mounts.map(item => <option key={item.id} value={item.id}>
         {item.label}{mounts.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
-        {item.id === mounts[0].id ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+        {project && item.id === mounts[0].id ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
       </option>)}</select> : <span title={workspace.name + " · " + location}>{workspace.name}</span>}
     {!project && host.canPickWorkspace && <button type="button" disabled={busy || switching} aria-label="打开本地文件夹"
-      title="打开本地文件夹并新建对话" onClick={() => void run(onOpenDirectory)}><Icon name="folder" size={13}/>打开目录</button>}
-    {native && <button type="button" disabled={busy || switching} aria-label="重新连接文件夹" title="重新连接文件夹"
+      title="打开本地文件夹并新建对话" onClick={() => void run(onOpenDirectory)}><Icon name="folder" size={14}/></button>}
+    {native && <button type="button" disabled={busy || switching} aria-label="重新连接文件夹" title={workspace.connected ? "重新连接文件夹" : "文件夹待连接，点击重新授权"}
       onClick={() => void run(async () => {
         const result = await workspace.requestAccess()
         if (!result.ok) throw new Error(result.msg)
         setNotice("已连接文件夹。"); refresh()
-      })}><Icon name="refresh" size={14}/>{!workspace.connected && "重新连接"}</button>}
+      })}><Icon name="refresh" size={14}/>{!workspace.connected && <span className="sw-visually-hidden">重新连接</span>}</button>}
     {native && !project && <button type="button" disabled={busy || switching} aria-label="返回独立对话" title="返回独立对话"
       onClick={onBrowserWorkspace}><Icon name="browser" size={14}/></button>}
   </div>
@@ -274,10 +275,13 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   const listed = menu && menu.kind !== "tabs" ? menu.rows : []
   const count = listed.length > 1 ? " " + listed.length + " 项" : ""
   const op = (kind: Operation["kind"]) => { if (menu && menu.kind !== "tabs") void run(() => begin(kind, menu.rows, menu.parent)) }
-  const form = operation && <form className="sw-confirm sw-file-prompt" onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); setOperation(undefined) } }} onSubmit={e => { e.preventDefault(); void run(() => perform(operation)) }}>
+  const form = operation?.kind === "rename" ? <TreeRename entry={operation.rows[0]} value={target}
+    busy={busy} error={error} change={name => { setTarget(name); setError("") }}
+    cancel={() => { setOperation(undefined); setError("") }} save={() => void run(() => perform(operation))}/>
+    : operation && <form className="sw-confirm sw-file-prompt" onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); setOperation(undefined) } }} onSubmit={e => { e.preventDefault(); void run(() => perform(operation)) }}>
         {operation.kind === "delete" ? <p>确定删除{operation.rows.length === 1 ? "「" + operation.rows[0].path + "」" : operation.rows.length + " 项"}及其内容？</p> :
           <label className="sw-field">{operation.kind === "file" || operation.kind === "mkdir" ? "在 " + (operation.parent || "根目录") + " 新建"
-            : operation.kind === "rename" ? "新名称" : operation.batch ? "目标目录（留空为根目录）" : "目标路径"}
+            : operation.batch ? "目标目录（留空为根目录）" : "目标路径"}
             <input autoFocus required={!operation.batch} value={target} disabled={busy} onChange={e => setTarget(e.target.value)}/></label>}
         <button type="submit" className="sw-secondary" disabled={busy}>{operation.kind === "delete" ? "确认删除" : "确定"}</button>
         <button type="button" className="sw-secondary" disabled={busy} onClick={() => setOperation(undefined)}>取消</button>
@@ -285,7 +289,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   const inline = operation && ["file", "mkdir", "rename"].includes(operation.kind) ? { form,
     parent: operation.kind === "rename" ? parentOf(operation.rows[0].path) : operation.parent,
     path: operation.kind === "rename" ? operation.rows[0].path : undefined } : undefined
-  return <><Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} open={open && (docked || !fileOpen)} onClose={onClose} actions={tools} subheader={sourceBar}>
+  return <><Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} open={open && (docked || !fileOpen)} onClose={onClose} actions={sourceBar}>
     <div className="sw-panel-body">
       <input type="file" hidden multiple ref={input} aria-label="选择上传文件" onChange={e => {
         const files = Array.from(e.target.files ?? []); e.target.value = ""
@@ -306,10 +310,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       }}/>
       {!inline && form}
 
-      <div className="sw-file-list" aria-label="文件列表" onContextMenu={e => {
-        if (e.defaultPrevented) return
-        e.preventDefault(); treeMenu(undefined, { x: e.clientX, y: e.clientY })
-      }}>
+      <div className="sw-file-list" role="group" aria-label="文件列表" tabIndex={0} {...rootMenu}>
         {open && <FileTree inline={inline} workspace={workspace} selected={new Set(selection.map(r => r.path))} expanded={expanded} update={treeVersion} busy={busy} onPick={pick} onMenu={treeMenu}/>}
       </div>
       {(docked || !fileOpen) && feedback}
@@ -347,12 +348,12 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       {menuButton("关闭右侧标签页", () => closeTabs(tabs.items.slice(tabs.items.findIndex(t => t.path === menu.path) + 1).map(t => t.path)))}
       {menuButton("关闭全部标签页", () => closeTabs(tabs.items.map(t => t.path)))}
     </> : <>
-      {!readonly && (menu.kind === "add" || !listed.length || single?.kind === "directory") && <>
+      {!readonly && (!listed.length || single?.kind === "directory") && <>
         <small title={menu.parent}>添加到 {menu.parent || "根目录"}</small>
         {menuButton("新建文件", () => op("file"))}{menuButton("新建目录", () => op("mkdir"))}
         {menuButton("上传文件", () => { uploadParent.current = menu.parent; input.current?.click() })}
       </>}
-      {menu.kind === "tree" && listed.length > 0 && <>
+      {listed.length > 0 && <>
         {single && !selecting && menuButton("多选", () => setSelecting(true))}
         {single?.kind === "file" && menuButton("在新窗口预览", () => preview(single.path))}
         {menuButton("下载" + count, () => void run(() => downloadEntries(workspace, topEntries(listed), scope.current.signal)))}
@@ -360,6 +361,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
           {menuButton("复制" + count, () => op("copy"))}{menuButton("移动" + count, () => op("move"))}
           {menuButton("删除" + count, () => op("delete"))}</>}
       </>}
+      {selecting && menuButton("完成多选", () => setSelecting(false))}
       {readonly && !listed.length && <small>此目录只读</small>}
     </>}
   </PopupMenu>}</>

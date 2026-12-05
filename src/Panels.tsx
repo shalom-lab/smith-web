@@ -7,8 +7,8 @@ import "./Panels.css"
 
 interface PanelProps { host: WebHost; onClose: () => void }
 
-export function Drawer({ title, icon, onClose, children, docked = false, open = true, id, actions, subheader, tabs, closeLabel = "关闭面板" }: {
-  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string; actions?: ReactNode; subheader?: ReactNode; tabs?: ReactNode; closeLabel?: string
+export function Drawer({ title, icon, onClose, children, docked = false, open = true, id, actions, tabs, closeLabel = "关闭面板" }: {
+  title: string; icon: IconName; onClose: () => void; children: ReactNode; docked?: boolean; open?: boolean; id?: string; actions?: ReactNode; tabs?: ReactNode; closeLabel?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -19,8 +19,7 @@ export function Drawer({ title, icon, onClose, children, docked = false, open = 
     return () => dialog.close()
   }, [docked, open])
   const header = <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>
-    <h2 id={titleId} className={tabs ? "sw-visually-hidden" : undefined}>{title}</h2>{tabs}{actions}{(!tabs || !docked) && <button type="button" className="sw-panel-close" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name={id === "workspace-files" ? "chevron" : "x"}/></button>}
-    {subheader}
+    <h2 id={titleId} className={tabs ? "sw-visually-hidden" : undefined}>{title}</h2>{tabs}{actions}{!docked && <button type="button" className="sw-panel-close" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name="x"/></button>}
   </header>
   if (docked) return <aside id={id} className="sw-panel sw-file-dock" hidden={!open} tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside>
   return <dialog id={id} ref={ref} className="sw-panel sw-drawer" aria-labelledby={titleId}

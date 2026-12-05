@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type ComponentProps, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type ComponentProps, type RefObject } from "react"
 
 export type MenuPoint = { x: number; y: number }
 
@@ -18,42 +18,54 @@ export function usePopupPosition(ref: RefObject<HTMLDialogElement | null>, point
   }, [ref, point])
 }
 
-export function SidebarRow({ openMenu, onClick, ...props }: ComponentProps<"button"> & {
-  openMenu?: (element: HTMLButtonElement, point: MenuPoint) => void
-}) {
+export function useContextMenu<T extends HTMLElement>(openMenu?: (element: T, point: MenuPoint) => void,
+  onClick?: HTMLAttributes<T>["onClick"]): HTMLAttributes<T> {
+  function nestedControl(target: EventTarget, container: T) {
+    const control = target instanceof Element && target.closest("button,input,form")
+    return control && control !== container && container.contains(control)
+  }
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const touch = useRef<MenuPoint>(undefined)
   const held = useRef(false)
   const cancel = () => { clearTimeout(timer.current); touch.current = undefined }
   useEffect(() => cancel, [])
-  return <button {...props} aria-haspopup={openMenu ? "dialog" : undefined}
-    onContextMenu={event => {
-      if (!openMenu) return
+  return {
+    "aria-haspopup": openMenu ? "dialog" : undefined,
+    onContextMenu: event => {
+      if (!openMenu || event.defaultPrevented || nestedControl(event.target, event.currentTarget)) return
       event.preventDefault()
       if (touch.current) held.current = true
       cancel()
       openMenu(event.currentTarget, { x: event.clientX, y: event.clientY })
-    }}
-    onKeyDown={event => {
-      if (!openMenu || !(event.key === "ContextMenu" || event.shiftKey && event.key === "F10")) return
+    },
+    onKeyDown: event => {
+      if (!openMenu || event.defaultPrevented || nestedControl(event.target, event.currentTarget) || !(event.key === "ContextMenu" || event.shiftKey && event.key === "F10")) return
       event.preventDefault()
       const rect = event.currentTarget.getBoundingClientRect()
       openMenu(event.currentTarget, { x: rect.left + 12, y: rect.bottom })
-    }}
-    onPointerDown={event => {
+    },
+    onPointerDown: event => {
       held.current = false
       cancel()
-      if (!openMenu || event.pointerType !== "touch") return
+      if (!openMenu || event.pointerType !== "touch" || nestedControl(event.target, event.currentTarget)) return
       const element = event.currentTarget, point = { x: event.clientX, y: event.clientY }
       touch.current = point
       timer.current = setTimeout(() => { held.current = true; openMenu(element, point) }, 550)
-    }}
-    onPointerMove={event => {
+    },
+    onPointerMove: event => {
       const point = touch.current
       if (point && Math.hypot(event.clientX - point.x, event.clientY - point.y) > 9) cancel()
-    }}
-    onPointerUp={cancel} onPointerCancel={cancel} onPointerLeave={cancel}
-    onClick={event => { if (!held.current || event.detail === 0) onClick?.(event); held.current = false }}/>
+    },
+    onPointerUp: cancel, onPointerCancel: cancel, onPointerLeave: cancel,
+    onClick: event => { if (!held.current || event.detail === 0) onClick?.(event); held.current = false }
+  }
+}
+
+export function SidebarRow({ openMenu, onClick, ...props }: ComponentProps<"button"> & {
+  openMenu?: (element: HTMLButtonElement, point: MenuPoint) => void
+}) {
+  const handlers = useContextMenu(openMenu, onClick)
+  return <button {...props} {...handlers}/>
 }
 
 export function PopupMenu({ point, label, close, children }: {

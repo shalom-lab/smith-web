@@ -203,6 +203,12 @@ export async function verifyProjects({ createFile, frame, elements, button, clic
   await closeSettings()
   await openWorkspace()
   const selector = await until(() => rootSelect()?.options.length === 2 && rootSelect(), "File panel did not enumerate both roots")
+  const header = selector.closest("#workspace-files header")
+  const titleBounds = header.querySelector("h2").getBoundingClientRect()
+  const controlBounds = selector.getBoundingClientRect()
+  expect(controlBounds.left >= titleBounds.right && controlBounds.width >= 60 &&
+    Math.abs(controlBounds.top + controlBounds.height / 2 - titleBounds.top - titleBounds.height / 2) < 2,
+    "Project directory selector was not alongside the file tree title")
   const other = [...selector.options].find(item => item.text.includes("reference")).value
   select(selector, other)
   await until(() => rootSelect()?.value === other && button("hello.txt"), "File panel did not switch roots")
