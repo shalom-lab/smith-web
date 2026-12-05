@@ -30,6 +30,28 @@ async function click(text) {
   await new Promise(resolve => setTimeout(resolve, 0))
 }
 
+async function fileAction(label, path, tab = false) {
+  const row = await until(() => tab ? elements('[role="tab"]').find(el => el.title === path)
+    : path === null ? elements(".sw-file-list")[0] : path === undefined ? elements('.sw-tree-label[aria-pressed=true]')[0]
+      : elements(".sw-tree-label").find(el => el.dataset.path === path), "Missing context target: " + path)
+  row.dispatchEvent(new frame.contentWindow.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 80 }))
+  const action = await until(() => elements("dialog[open] .chat-action-list button").find(el => el.innerText === label), "Missing menu item: " + label)
+  action.click()
+  await new Promise(resolve => setTimeout(resolve, 0))
+}
+
+async function createFile(path, text) {
+  await fileAction("新建文件", null)
+  setValue(elements("form.sw-confirm input")[0], path)
+  await click("确定")
+  const editor = await until(() => elements('[role="tabpanel"]').find(el => el.getAttribute("aria-label") === path)?.querySelector("textarea"), "Missing new editor")
+  if (text) {
+    setValue(editor, text)
+    await click("保存文件")
+    await until(() => !elements(".sw-file-editor button[type=submit]").length && !elements(".sw-tab.active i").length, "File did not save")
+  }
+}
+
 async function openWorkspace() {
   const toggle = await until(() => button("展开工作区") || button("收起工作区") || button("添加浏览器工作区"), "Workspace toggle unavailable")
   if (name(toggle) === "添加浏览器工作区") await click("添加浏览器工作区")
@@ -392,7 +414,7 @@ async function main() {
   await until(() => button("连接设置"), "Workspace did not start")
   await until(() => elements("img").every(img => img.complete && img.naturalWidth > 0), "A first-screen image failed to load")
   await verifySidebar({ frame, doc, button, click, reload, expect, until })
-  await verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
+  await verifyDirectoryWorkspace({ fileAction, frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
   await click("可用工具")
   const fileGroup = await until(() => elements(".tool-catalog section").find(group =>
     group.querySelector("h3")?.textContent === "工作区文件"), "Granted file tools are missing their category")
@@ -435,7 +457,7 @@ async function main() {
   expect(countLabel() === "1 轮 · " + (Number(savedCount.split(" ")[3]) + 1) + " 步", "Answering a pending question must advance a step in the same turn")
   await click("新对话")
   await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
-  await verifyProjects({ frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
+  await verifyProjects({ createFile, frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
   await click("上下文占用")
@@ -474,8 +496,8 @@ async function main() {
   await click("批准执行")
   await until(() => contains("File saved.") && !button("停止生成"), "File write failed after approval")
   await click("hello.txt")
-  await until(() => elements(".sw-file-editor textarea").some(el => el.value === "Hello from Smith"), "File editor disagrees with tool output")
-  await verifyFiles({ frame, doc, elements, setValue, click, button, reload, expect, until })
+  await until(() => elements(".sw-file-editor pre").some(el => el.textContent === "Hello from Smith"), "File editor disagrees with tool output")
+  await verifyFiles({ createFile, fileAction, frame, doc, elements, setValue, click, button, reload, expect, until })
   await click("收起工作区")
   await send("read fixture")
   await until(() => contains("Read back: Hello from Smith") && !button("停止生成"), "Saved file was not readable")

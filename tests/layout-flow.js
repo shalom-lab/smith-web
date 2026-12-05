@@ -43,15 +43,8 @@ export async function verifySidebar({ frame, doc, button, click, reload, expect,
 
 // Opened on the previously approved file. The Node runner also reads the actual
 // files from this disposable browser's download directory to verify their exact bytes.
-export async function verifyFiles({ frame, doc, elements, setValue, click, button, reload, expect, until }) {
+export async function verifyFiles({ createFile, fileAction, frame, doc, elements, setValue, click, button, reload, expect, until }) {
   const editor = () => elements(".sw-file-editor textarea")[0]
-  const makeFile = async (path, text) => {
-    await click("新建文件")
-    setValue(elements(".sw-file-editor input")[0], path)
-    if (text) setValue(editor(), text)
-    await click("保存文件")
-    await until(() => button("docs") && elements(".sw-file-editor input")[0].disabled, "File was not saved: " + path)
-  }
   const path = "docs/旅行笔记.md"
   const saved = "保存于工作区的正文"
   const edited = "第一行，Smith。\n第二行 🧭\n"
@@ -67,9 +60,9 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
     "Desktop header dividers do not align across chat, files and preview")
   expect(button("打开本地文件夹")?.closest("header") === headers[1] && !tree.querySelector(".sw-panel-body .sw-workspace-source"),
     "Workspace location controls must stay in the header above the tree")
-  await click("关闭文件预览")
+  await click("关闭 hello.txt")
   expect(tree.getClientRects().length && !doc().querySelector("#workspace-preview"), "Closing preview hid the file tree")
-  await makeFile(path, saved)
+  await createFile(path, saved)
   await until(() => button("docs")?.getAttribute("aria-expanded") === "true" &&
     button("旅行笔记.md")?.getAttribute("aria-pressed") === "true", "Saving a nested file left it hidden in the tree")
   const origin = await navigator.storage.getDirectory()
@@ -96,7 +89,7 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   try {
     await click("在新窗口预览")
     await until(() => popups[0]?.document.querySelector(".formatted p")?.textContent.includes("第二行 🧭"), "Markdown preview lost the unsaved edit")
-    await click("在新窗口预览 hello.txt")
+    await fileAction("在新窗口预览", "hello.txt")
     await until(() => popups[1]?.document.querySelector("main > pre")?.textContent === "Hello from Smith", "Tree preview did not read the other file")
     expect(popups.length === 2 && popups.every(popup => !popup.closed && popup.opener === null) && editor().value === edited,
       "Opening two independent previews replaced the editor or retained an opener")
@@ -127,20 +120,21 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   frame.style.width = ""
   await until(() => !doc().querySelector("dialog:modal") && editor()?.value === edited,
     "Returning to the desktop lost the open editor")
-  await click("下载到本机")
+  await click("下载草稿")
   // Restoring the input to its saved text lets us leave without a confirmation dialog.
   // Reopening below checks that the download itself did not save the edited text.
   setValue(editor(), saved)
-  await makeFile("docs/空白.txt", "")
-  await click("下载到本机")
+  await createFile("docs/空白.txt", "")
+  await fileAction("下载", "docs/空白.txt")
+  await until(() => button("空白.txt") && !doc().querySelector("#workspace-files [role=alert]"), "Single-file download did not complete")
   await reload()
   await until(() => button("docs") && !doc().querySelector("dialog:modal"), "Reload did not restore the desktop files panel")
   await click("docs")
   await click("旅行笔记.md")
-  await click("查看源码")
+  await click("编辑")
   await until(() => editor()?.value === saved, "Downloading an edit overwrote the workspace file")
   const command = async (name, value) => {
-    await click(name)
+    await fileAction(name, name === "新建目录" ? null : undefined)
     if (value !== undefined) setValue(await until(() => elements("form.sw-confirm input")[0], "Missing target input"), value)
     await click(name === "删除" ? "确认删除" : "确定")
     await until(() => !elements("form.sw-confirm").length, "File operation failed: " + name)
@@ -149,16 +143,17 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   await until(() => button("旅行笔记 (1).md"), "Copy lost its extension")
   await command("新建目录", "archive")
   setValue(editor(), "未保存")
+  await click("旅行笔记.md")
   await command("移动", "archive/notes.md")
   await until(() => button("notes.md") && editor()?.value === "未保存", "Move lost editor contents or tree path")
   await command("重命名", "renamed.md")
   await click("保存文件")
-  await click("renamed.md")
+  await click("预览")
   await until(() => elements(".sw-file-editor .formatted")[0]?.textContent === "未保存", "Rename lost the draft")
   await command("删除")
   await until(() => !button("renamed.md"), "Deleted file remained in tree")
-  await makeFile("docs/page.html", "<h1>静态预览</h1><script>window.parent.postMessage('unsafe','*')</script>")
-  await click("page.html")
+  await createFile("docs/page.html", "<h1>静态预览</h1><script>window.parent.postMessage('unsafe','*')</script>")
+  await click("预览")
   await until(() => {
     const preview = elements('iframe[title="HTML 预览"]')[0]
     return preview?.getAttribute("sandbox") === "" && preview.srcdoc.includes("静态预览") && !preview.srcdoc.includes("<script>")
@@ -173,4 +168,48 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
       return html?.getAttribute("sandbox") === "" && html.srcdoc.includes("静态预览") && !html.srcdoc.includes("<script>")
     }, "Detached HTML did not use the isolated preview")
   } finally { frame.contentWindow.open = openReport; report?.close() }
+  await click("hello.txt")
+  await click("编辑")
+  setValue(editor(), "keep this draft")
+  await click("page.html")
+  expect(elements('[role="tab"]').length === 2 && elements('iframe[title="HTML 预览"]').length, "Switching lost tabs or preview mode")
+  const confirm = hostWindow.confirm
+  let prompts = 0
+  hostWindow.confirm = message => { prompts++; expect(message.includes("hello.txt"), "Discard dialog omitted dirty path"); return false }
+  try {
+    await fileAction("关闭全部标签页", "docs/page.html", true)
+    expect(prompts === 1 && elements('[role="tab"]').length === 2, "Cancelling bulk close discarded tabs")
+    await fileAction("关闭其他标签页", "hello.txt", true)
+    expect(editor()?.value === "keep this draft" && elements('[role="tab"]').length === 1, "Close others used the active tab instead of its target")
+    await click("page.html")
+    await fileAction("关闭右侧标签页", "hello.txt", true)
+    expect(elements('[role="tab"]').length === 1 && editor()?.value === "keep this draft", "Close right lost the first tab")
+    hostWindow.confirm = () => true
+    await fileAction("关闭全部标签页", "hello.txt", true)
+    await until(() => !doc().querySelector("#workspace-preview") && button("hello.txt"), "Closing all tabs affected the tree")
+  } finally { hostWindow.confirm = confirm }
+
+  const picker = doc().querySelector('input[aria-label="选择上传文件"]')
+  picker.click = () => {}
+  await fileAction("上传文件", "docs")
+  const transfer = new hostWindow.DataTransfer()
+  transfer.items.add(new hostWindow.File([new Uint8Array([0, 255, 19])], "upload-a.bin"))
+  transfer.items.add(new hostWindow.File(["second upload"], "upload-b.txt"))
+  picker.files = transfer.files
+  picker.dispatchEvent(new hostWindow.Event("change", { bubbles: true }))
+  const uploaded = await until(() => button("upload-a.bin") && button("upload-b.txt"), "Multiple uploads did not reach the selected folder")
+  const modifier = (el, options) => el.dispatchEvent(new hostWindow.MouseEvent("click", { bubbles: true, ...options }))
+  modifier(button("upload-a.bin"), { ctrlKey: true })
+  modifier(uploaded, { shiftKey: true })
+  expect(!doc().querySelector("#workspace-preview"), "Range selection opened a tab")
+  await fileAction("下载 2 项", "docs/upload-a.bin")
+  await until(() => button("upload-a.bin"), "ZIP export did not finish")
+  await fileAction("移动 2 项", "docs/upload-b.txt")
+  setValue(elements("form.sw-confirm input")[0], "archive")
+  await click("确定")
+  await until(() => button("upload-b.txt")?.dataset.path === "archive/upload-b.txt", "Batch move lost the selection")
+  await fileAction("删除 2 项", "archive/upload-a.bin")
+  await click("确认删除")
+  await until(() => !button("upload-b.txt") && !button("upload-a.bin"), "Batch delete left files behind")
+
 }

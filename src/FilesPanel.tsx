@@ -1,0 +1,366 @@
+import { useEffect, useRef, useState, type MouseEvent } from "react"
+import type { Project, ProjectWorkspace, WorkspaceEntry } from "smith-agent-harness"
+import type { WebHost } from "./host"
+import type { WebWorkspace } from "./workspaces"
+import { Drawer } from "./Panels"
+import { Icon, type IconName } from "./Icons"
+import { PopupMenu, SidebarRow, type MenuPoint } from "./SidebarRow"
+import { FileTree } from "./FileTree"
+import { FilePreview } from "./Preview"
+import { openPreviewWindow } from "./preview-window"
+import { downloadBlob, downloadEntries } from "./file-download"
+import { basename, dirty, inside, join, parentOf, reconcile, useFileTabs, type FileTab, type FileTabs } from "./file-tabs"
+import { unwrap } from "./useChat"
+
+interface FilesProps {
+  host: WebHost; workspace: WebWorkspace; project?: Project; mount?: ProjectWorkspace; mounts: ProjectWorkspace[]
+  tabCache: Map<string, FileTabs>; open: boolean; docked: boolean; switching: boolean
+  onClose(): void; onSelectMount(id: string): void; onBrowserWorkspace(): void; onOpenDirectory(): Promise<void>
+}
+type Menu = { point: MenuPoint } & ({ kind: "tabs"; path: string } | { kind: "tree" | "add"; rows: WorkspaceEntry[]; parent: string })
+type Operation = { kind: "file" | "mkdir" | "rename" | "move" | "copy" | "delete" | "saveAs"; rows: WorkspaceEntry[]; parent: string; batch?: boolean; tab?: FileTab }
+function topEntries(rows: WorkspaceEntry[]) {
+  const folders = new Set(rows.filter(r => r.kind === "directory").map(r => r.path))
+  return rows.filter(r => {
+    for (let p = parentOf(r.path); p; p = parentOf(p)) if (folders.has(p)) return false
+    return true
+  })
+}
+function confirmDiscard(items: FileTab[]) {
+  const paths = items.filter(dirty).map(t => t.path)
+  return !paths.length || window.confirm("放弃以下文件的未保存修改？\n" + paths.join("\n"))
+}
+
+export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMount, tabCache, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+  const tabs = useFileTabs(tabCache, workspace.id)
+  const { tab } = tabs
+  const [selection, select] = useState<WorkspaceEntry[]>([])
+  const [selecting, setSelecting] = useState(false)
+  const anchor = useRef("")
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const [treeVersion, setTreeVersion] = useState(0)
+  const refresh = () => setTreeVersion(v => v + 1)
+  const [menu, setMenu] = useState<Menu>()
+  const [operation, setOperation] = useState<Operation>()
+  const [target, setTarget] = useState("")
+  const [fileHidden, setFileHidden] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const working = useRef(false)
+  const [error, setError] = useState("")
+  const [readError, setReadError] = useState("")
+  const [notice, setNotice] = useState("")
+  const input = useRef<HTMLInputElement>(null)
+  const tabList = useRef<HTMLDivElement>(null)
+  const uploadParent = useRef("")
+  const scope = useRef(new AbortController())
+  useEffect(() => { scope.current = new AbortController(); return () => scope.current.abort() }, [])
+  const readonly = mount?.mode === "read-only"
+  const native = workspace.kind === "directory"
+  const physicalId = mount?.workspaceId ?? workspace.id
+  const path = tab?.path
+  useEffect(() => {
+    if (open && !fileHidden) tabList.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [open, fileHidden, path])
+  const revision = tab?.revision
+  useEffect(() => {
+    if (!open) return
+    const controller = new AbortController()
+    let ticket = 0
+    async function inspect() {
+      const current = ++ticket
+      setReadError("")
+      if (!path || !revision) return
+      const result = await workspace.files.readText(path, controller.signal)
+      if (controller.signal.aborted || current !== ticket) return
+      if (!result.ok && result.code !== 404) { setReadError(result.msg); return }
+      tabs.update(path, t => t.revision === revision ? reconcile(t, result) : t)
+    }
+    function changed() { refresh(); void inspect() }
+    void inspect()
+    const unsubscribe = host.smith.events.subscribe(e => { if (e.type === "workspace_files_changed" && e.workspaceId === physicalId) changed() })
+    window.addEventListener("focus", changed)
+    return () => { controller.abort(); unsubscribe(); window.removeEventListener("focus", changed) }
+  }, [open, workspace, host, physicalId, path, revision])
+  async function run(work: () => Promise<void>) {
+    if (working.current) return
+    working.current = true; setBusy(true); setError(""); setNotice("")
+    try { await work() } catch (err) { if (!scope.current.signal.aborted) setError(err instanceof Error ? err.message : String(err)) }
+    finally { working.current = false; setBusy(false) }
+  }
+  function reveal(path: string) {
+    setExpanded(prev => {
+      const next = new Set(prev)
+      for (let p = parentOf(path); p; p = parentOf(p)) next.add(p)
+      return next
+    })
+  }
+  function activate(path: string) {
+    tabs.activate(path); setFileHidden(false); select([{ path, kind: "file" }]); anchor.current = path
+  }
+  function pick(entry: WorkspaceEntry, event: MouseEvent<HTMLButtonElement>) {
+    if (busy) return
+    setOperation(undefined); setError(""); setNotice("")
+    if (event.shiftKey && anchor.current) {
+      const buttons = Array.from(event.currentTarget.closest(".sw-file-list")!.querySelectorAll<HTMLButtonElement>("[data-path]"))
+      const start = buttons.findIndex(b => b.dataset.path === anchor.current)
+      const end = buttons.indexOf(event.currentTarget)
+      if (start >= 0 && end >= 0) {
+        select(buttons.slice(Math.min(start, end), Math.max(start, end) + 1).map(b => ({ path: b.dataset.path!, kind: b.dataset.kind as WorkspaceEntry["kind"] })))
+        return
+      }
+    }
+    anchor.current = entry.path
+    if (selecting || event.ctrlKey || event.metaKey || event.shiftKey) {
+      select(prev => prev.some(r => r.path === entry.path) ? prev.filter(r => r.path !== entry.path) : [...prev, entry])
+      return
+    }
+    select([entry])
+    if (entry.kind === "directory") {
+      setExpanded(prev => { const next = new Set(prev); if (!next.delete(entry.path)) next.add(entry.path); return next })
+    } else if (tabs.items.some(t => t.path === entry.path)) activate(entry.path)
+    else void run(async () => {
+      const file = unwrap(await workspace.files.readText(entry.path, scope.current.signal))
+      tabs.open({ path: entry.path, ...file, savedText: file.text, editing: false }); setFileHidden(false)
+    })
+  }
+  function treeMenu(entry: WorkspaceEntry | undefined, point: MenuPoint, add = false) {
+    if (busy) return
+    const rows = entry ? selection.some(r => r.path === entry.path) ? selection : [entry] : []
+    if (!add) { select(rows); if (rows.length <= 1) anchor.current = entry?.path ?? "" }
+    setOperation(undefined)
+    const parent = entry?.kind === "directory" ? entry.path : parentOf(entry?.path ?? "")
+    setMenu({ kind: add ? "add" : "tree", rows, parent, point })
+  }
+  function preview(path: string, useDraft = false) {
+    if (!openPreviewWindow(path, async signal => {
+      const current = tabs.items.find(t => t.path === path)
+      if (current && (useDraft || dirty(current))) return current.text
+      return unwrap(await workspace.files.readText(path, signal)).text
+    })) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
+  }
+  function closeTabs(paths: string[]) {
+    const closing = new Set(paths)
+    if (confirmDiscard(tabs.items.filter(t => closing.has(t.path)))) tabs.close(closing)
+  }
+  async function begin(kind: Operation["kind"], rows: WorkspaceEntry[], parent: string, sourceTab?: FileTab) {
+    const source = rows[0]?.path ?? ""
+    let value = kind === "rename" ? basename(source) : kind === "saveAs" ? sourceTab!.path : ""
+    if (kind === "copy" && rows.length === 1) {
+      const siblings = unwrap(await workspace.files.listDirectory(parentOf(source), scope.current.signal))
+      const taken = new Set(siblings.map(r => r.path))
+      const dot = source.lastIndexOf(".")
+      const split = rows[0].kind === "file" && dot > source.lastIndexOf("/") + 1 ? dot : source.length
+      let i = 1
+      do { value = source.slice(0, split) + " (" + i++ + ")" + source.slice(split) } while (taken.has(value))
+    }
+    if (kind === "move" && rows.length === 1) value = source
+    setOperation({ kind, rows: topEntries(rows), parent, batch: rows.length > 1, tab: sourceTab }); setTarget(value)
+    if ((kind === "file" || kind === "mkdir") && parent) setExpanded(prev => new Set([...prev, parent]))
+    if (kind === "saveAs") setFileHidden(true)
+  }
+  async function perform(op: Operation) {
+    if (readonly) return
+    const signal = scope.current.signal
+    if (op.kind === "file" || op.kind === "mkdir" || op.kind === "saveAs") {
+      const dest = op.kind === "saveAs" ? target : join(op.parent, target)
+      if (op.kind !== "mkdir" && dest !== op.tab?.path && tabs.items.some(t => t.path === dest))
+        throw new Error("目标文件已在标签页中打开，请先处理该标签页")
+      if (op.kind === "mkdir") unwrap(await workspace.manage({ type: "mkdir", path: dest }))
+      else {
+        const text = op.tab?.text ?? ""
+        const result = unwrap(await workspace.files.writeText(dest, text, null, signal))
+        if (op.tab && dest !== op.tab.path) tabs.close(new Set([op.tab.path]))
+        tabs.open({ path: dest, revision: result.revision, savedText: text, text, editing: true })
+        select([{ kind: "file", path: dest }]); anchor.current = dest; setFileHidden(false)
+      }
+      reveal(dest)
+    } else {
+      if (op.kind === "rename" && (!target || target.includes("/"))) throw new Error("请输入单个名称")
+      if (op.kind === "delete" && !confirmDiscard(tabs.items.filter(t => op.rows.some(r => inside(t.path, r.path))))) return
+      const pending = [...op.rows]
+      const batch = op.batch
+      const completed: WorkspaceEntry[] = []
+      for (const entry of op.rows) {
+        const source = entry.path
+        const dest = op.kind === "rename" ? join(parentOf(source), target) : batch ? join(target, basename(source)) : target
+        const type = op.kind === "rename" ? "move" : op.kind
+        if (type === "move" && tabs.items.some(t => inside(t.path, dest) && !inside(t.path, source))) {
+          select(pending); setOperation(undefined)
+          throw new Error("目标位置已有打开的标签页，请先处理：" + dest)
+        }
+        const result = await workspace.manage(type === "delete" ? { type, path: source } : { type, path: source, destination: dest })
+        if (!result.ok) {
+          select(pending)
+          if (pending.length !== op.rows.length) setOperation(undefined)
+          throw new Error(source + "：" + result.msg)
+        }
+        pending.shift()
+        if (type === "delete") tabs.close(new Set(tabs.items.filter(t => inside(t.path, source)).map(t => t.path)))
+        if (type === "move") {
+          tabs.move(source, dest)
+          for (const moved of tabs.items.filter(t => inside(t.path, source))) {
+            const path = dest + moved.path.slice(source.length)
+            const latest = await workspace.files.readText(path, signal)
+            tabs.update(path, t => reconcile(t, latest))
+          }
+        }
+        if (type === "move" || type === "delete") setExpanded(prev => new Set([...prev].flatMap(p => !inside(p, source) ? [p] : type === "delete" ? [] : [dest + p.slice(source.length)])))
+        if (type !== "delete") { reveal(dest); completed.push({ ...entry, path: dest }) }
+      }
+      select(op.kind === "copy" ? op.rows : completed)
+    }
+    setOperation(undefined); refresh()
+  }
+  async function save(t: FileTab) {
+    if (readonly || t.conflict) return
+    const result = await workspace.files.writeText(t.path, t.text, t.revision, scope.current.signal)
+    if (!result.ok) {
+      if (result.code === 409) tabs.update(t.path, v => ({ ...v, conflict: "changed" }))
+      throw new Error(result.msg)
+    }
+    tabs.update(t.path, v => ({ ...v, savedText: t.text, revision: result.data.revision, conflict: undefined }))
+    setNotice("文件已保存。"); refresh()
+  }
+  function icon(label: string, name: IconName, act: (e: MouseEvent<HTMLButtonElement>) => void) {
+    return <button type="button" className="sw-tree-tool" disabled={busy} aria-label={label} title={label} onClick={act}><Icon name={name} size={16}/></button>
+  }
+  const tools = selecting ? <button className="sw-editor-mode" onClick={() => setSelecting(false)}>完成多选</button> : !readonly && icon("添加文件或目录", "plus", e => {
+    const b = e.currentTarget.getBoundingClientRect()
+    treeMenu(selection.length === 1 ? selection[0] : undefined, { x: b.left, y: b.bottom }, true)
+  })
+  function menuButton(label: string, action: () => void) {
+    return <button onClick={() => { setMenu(undefined); setError(""); setNotice(""); action() }}>{label}</button>
+  }
+  const fileOpen = Boolean(tab && !fileHidden)
+  const feedback = <>{(error || readError) && <p className="sw-error" role="alert">{error || readError}</p>}
+    {notice && <p className="sw-notice" role="status">{notice}</p>}</>
+
+  const location = native ? !workspace.connected ? "本地文件夹 · 待连接" : readonly ? "本地文件夹 · 只读" : "本地文件夹 · 保存后直接写入此目录" : "文件保存在此浏览器"
+  const sourceBar = <div className="sw-workspace-source">
+    {(project || mounts.length > 1) && mount ? <select aria-label="项目目录" title={mount.label + " · " + location} value={mount.id} disabled={busy || switching}
+      onChange={event => onSelectMount(event.target.value)}>{mounts.map(item => <option key={item.id} value={item.id}>
+        {item.label}{mounts.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
+        {item.id === mounts[0].id ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+      </option>)}</select> : <span title={workspace.name + " · " + location}>{workspace.name}</span>}
+    {!project && host.canPickWorkspace && <button type="button" disabled={busy || switching} aria-label="打开本地文件夹"
+      title="打开本地文件夹并新建对话" onClick={() => void run(onOpenDirectory)}><Icon name="folder" size={13}/>打开目录</button>}
+    {native && <button type="button" disabled={busy || switching} aria-label="重新连接文件夹" title="重新连接文件夹"
+      onClick={() => void run(async () => {
+        const result = await workspace.requestAccess()
+        if (!result.ok) throw new Error(result.msg)
+        setNotice("已连接文件夹。"); refresh()
+      })}><Icon name="refresh" size={14}/>{!workspace.connected && "重新连接"}</button>}
+    {native && !project && <button type="button" disabled={busy || switching} aria-label="返回独立对话" title="返回独立对话"
+      onClick={onBrowserWorkspace}><Icon name="browser" size={14}/></button>}
+  </div>
+  const tabBar = <div ref={tabList} className="sw-tabs" role="tablist" aria-label="打开的文件" onKeyDown={e => {
+    if (busy || !(e.target instanceof HTMLElement) || e.target.getAttribute("role") !== "tab") return
+    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const index = buttons.indexOf(e.target as HTMLButtonElement)
+    const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0
+    if (!step && e.key !== "Home" && e.key !== "End") return
+    e.preventDefault()
+    const next = buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + step + buttons.length) % buttons.length]
+    next.focus(); activate(next.title)
+  }}>{tabs.items.map(t =>
+    <div key={t.path} className={"sw-tab" + (t.path === path ? " active" : "")}>
+      <SidebarRow type="button" role="tab" tabIndex={t.path === path ? 0 : -1} aria-selected={t.path === path} aria-label={"标签页 " + t.path} title={t.path}
+        disabled={busy} openMenu={(_, point) => setMenu({ kind: "tabs", path: t.path, point })} onClick={() => activate(t.path)}>
+        {dirty(t) && <i aria-label="未保存"/>}<span>{basename(t.path)}</span>
+      </SidebarRow>
+      {icon("关闭 " + t.path, "x", () => closeTabs([t.path]))}
+    </div>)}</div>
+  const single = menu && menu.kind !== "tabs" && menu.rows.length === 1 ? menu.rows[0] : undefined
+  const listed = menu && menu.kind !== "tabs" ? menu.rows : []
+  const count = listed.length > 1 ? " " + listed.length + " 项" : ""
+  const op = (kind: Operation["kind"]) => { if (menu && menu.kind !== "tabs") void run(() => begin(kind, menu.rows, menu.parent)) }
+  const form = operation && <form className="sw-confirm sw-file-prompt" onKeyDown={e => { if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); setOperation(undefined) } }} onSubmit={e => { e.preventDefault(); void run(() => perform(operation)) }}>
+        {operation.kind === "delete" ? <p>确定删除{operation.rows.length === 1 ? "「" + operation.rows[0].path + "」" : operation.rows.length + " 项"}及其内容？</p> :
+          <label className="sw-field">{operation.kind === "file" || operation.kind === "mkdir" ? "在 " + (operation.parent || "根目录") + " 新建"
+            : operation.kind === "rename" ? "新名称" : operation.batch ? "目标目录（留空为根目录）" : "目标路径"}
+            <input autoFocus required={!operation.batch} value={target} disabled={busy} onChange={e => setTarget(e.target.value)}/></label>}
+        <button type="submit" className="sw-secondary" disabled={busy}>{operation.kind === "delete" ? "确认删除" : "确定"}</button>
+        <button type="button" className="sw-secondary" disabled={busy} onClick={() => setOperation(undefined)}>取消</button>
+      </form>
+  const inline = operation && ["file", "mkdir", "rename"].includes(operation.kind) ? { form,
+    parent: operation.kind === "rename" ? parentOf(operation.rows[0].path) : operation.parent,
+    path: operation.kind === "rename" ? operation.rows[0].path : undefined } : undefined
+  return <><Drawer title="工作区文件" id="workspace-files" icon="folder" docked={docked} open={open && (docked || !fileOpen)} onClose={onClose} actions={tools} subheader={sourceBar}>
+    <div className="sw-panel-body">
+      <input type="file" hidden multiple ref={input} aria-label="选择上传文件" onChange={e => {
+        const files = Array.from(e.target.files ?? []); e.target.value = ""
+        if (!files.length || readonly) return
+        const parent = uploadParent.current
+        void run(async () => {
+          let successes = 0
+          const errors: string[] = []
+          for (const file of files) {
+            scope.current.signal.throwIfAborted()
+            const result = await workspace.manage({ type: "upload", path: join(parent, file.name), file })
+            if (result.ok) successes++
+            else errors.push(file.name + "：" + result.msg)
+          }
+          reveal(join(parent, files[0].name)); refresh(); setNotice("已上传 " + successes + " 个文件")
+          if (errors.length) throw new Error(errors.join("；"))
+        })
+      }}/>
+      {!inline && form}
+
+      <div className="sw-file-list" aria-label="文件列表" onContextMenu={e => {
+        if (e.defaultPrevented) return
+        e.preventDefault(); treeMenu(undefined, { x: e.clientX, y: e.clientY })
+      }}>
+        {open && <FileTree inline={inline} workspace={workspace} selected={new Set(selection.map(r => r.path))} expanded={expanded} update={treeVersion} busy={busy} onPick={pick} onMenu={treeMenu}/>}
+      </div>
+      {(docked || !fileOpen) && feedback}
+    </div>
+  </Drawer>
+  {fileOpen && tab && <Drawer title="文件预览" tabs={tabBar} id="workspace-preview" icon="file" docked={docked} open={open}
+    closeLabel="返回文件树" onClose={() => setFileHidden(true)}
+    actions={<>{!readonly && <button type="button" className="sw-editor-mode" disabled={busy} onClick={() => tabs.update(tab.path, t => ({ ...t, editing: !t.editing }))}>{tab.editing ? "预览" : "编辑"}</button>}
+      {icon("在新窗口预览", "diagonal", () => preview(tab.path, true))}</>}>
+    {tabs.items.map(t => <div className="sw-panel-body sw-editor-page" key={t.path} hidden={t.path !== path} role="tabpanel" aria-label={t.path}>
+      <form className="sw-file-editor" onSubmit={e => { e.preventDefault(); void run(() => save(t)) }}>
+        {t.editing && !readonly ? <textarea aria-label="文件内容" value={t.text} disabled={busy} spellCheck={false}
+          onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice("") }}/> : <FilePreview path={t.path} text={t.text}/>}
+        {dirty(t) && !readonly && <div className="sw-actions">
+          <button type="submit" className="sw-primary" disabled={busy || Boolean(t.conflict)}>保存文件</button>
+          <button type="button" className="sw-secondary" disabled={busy} onClick={() => {
+            if (confirmDiscard([t])) void run(async () => {
+              const result = await workspace.files.readText(t.path, scope.current.signal)
+              if (!result.ok && result.code === 404) { tabs.close(new Set([t.path])); return }
+              const latest = unwrap(result); tabs.open({ ...t, ...latest, savedText: latest.text, conflict: undefined })
+            })
+          }}>放弃修改</button>
+          <button type="button" className="sw-secondary" onClick={() => downloadBlob(new Blob([t.text]), basename(t.path))}>下载草稿</button>
+        </div>}
+        {t.conflict && <div className="sw-confirm"><p>{t.conflict === "missing" ? "原文件已移除，当前内容已保留。" : "文件已在别处更改，当前修改已保留。"}</p>
+          {!readonly && <button type="button" className="sw-secondary" disabled={busy} onClick={() => void run(() => begin("saveAs", [], "", t))}>另存为新文件</button>}</div>}
+      </form>
+      {!docked && feedback}
+    </div>)}
+  </Drawer>}
+  {menu && <PopupMenu point={menu.point} label={menu.kind === "tabs" ? "标签页操作" : "文件操作"} close={() => setMenu(undefined)}>
+    {menu.kind === "tabs" ? <>
+      {menuButton("关闭当前标签页", () => closeTabs([menu.path]))}
+      {menuButton("关闭其他标签页", () => closeTabs(tabs.items.filter(t => t.path !== menu.path).map(t => t.path)))}
+      {menuButton("关闭右侧标签页", () => closeTabs(tabs.items.slice(tabs.items.findIndex(t => t.path === menu.path) + 1).map(t => t.path)))}
+      {menuButton("关闭全部标签页", () => closeTabs(tabs.items.map(t => t.path)))}
+    </> : <>
+      {!readonly && (menu.kind === "add" || !listed.length || single?.kind === "directory") && <>
+        <small title={menu.parent}>添加到 {menu.parent || "根目录"}</small>
+        {menuButton("新建文件", () => op("file"))}{menuButton("新建目录", () => op("mkdir"))}
+        {menuButton("上传文件", () => { uploadParent.current = menu.parent; input.current?.click() })}
+      </>}
+      {menu.kind === "tree" && listed.length > 0 && <>
+        {single && !selecting && menuButton("多选", () => setSelecting(true))}
+        {single?.kind === "file" && menuButton("在新窗口预览", () => preview(single.path))}
+        {menuButton("下载" + count, () => void run(() => downloadEntries(workspace, topEntries(listed), scope.current.signal)))}
+        {!readonly && <>{single && menuButton("重命名", () => op("rename"))}
+          {menuButton("复制" + count, () => op("copy"))}{menuButton("移动" + count, () => op("move"))}
+          {menuButton("删除" + count, () => op("delete"))}</>}
+      </>}
+      {readonly && !listed.length && <small>此目录只读</small>}
+    </>}
+  </PopupMenu>}</>
+}

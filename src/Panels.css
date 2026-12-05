@@ -121,13 +121,9 @@
 .sw-tree-label:not([aria-expanded]) { padding-inline-start: 18px }
 .sw-tree-label[aria-expanded] > svg:nth-child(2), .sw-tree-tool.tool-folder { color: #52703e }
 .sw-tree-label:not([aria-expanded]) > svg { color: var(--muted) }
-.sw-tree-tools { display: inline-flex; align-items: center; flex-wrap: wrap; margin-inline-start: auto }
 .sw-tree-tool { display: grid; place-items: center; padding: 0; width: 24px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
 .sw-tree-tool:hover, #workspace-files .sw-panel-close:hover { background: var(--line); color: var(--ink) }
 .sw-tree-tool.tool-trash:hover { color: #8b3b28 }
-@media (hover: hover) {
-  .sw-tree-row:not(:hover):not(:focus-within) .sw-preview-link { opacity: 0 }
-}
 #workspace-files :is(.sw-tree-label,.sw-tree-tool):focus-visible { outline: 2px solid #4f8123; outline-offset: -2px }
 @media (pointer: coarse) { .sw-tree-tool { width: 28px; height: 32px } }
 .sw-html-preview { width: 100%; min-height: 320px; background: white; border: 1px solid #d7dccf }
@@ -136,3 +132,27 @@
 .formatted :is(th,td) { padding: .35em .65em; border: 1px solid #cdd5c9; text-align: start }
 .formatted pre { overflow-x: auto }
 .formatted blockquote { margin-inline: 0; border-inline-start: 3px solid #a3b395; padding-inline-start: 1em }
+
+.sw-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+#workspace-preview .sw-panel-header { gap: 4px; padding-inline: 8px }
+#workspace-preview .sw-panel-icon { display: none }
+.sw-tabs { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: thin }
+.sw-tab { display: inline-flex; align-items: center; border-bottom: 2px solid transparent; flex: none }
+.sw-tab.active { border-color: #799c40; background: #edf1e4 }
+.sw-tab [role=tab], .sw-editor-mode { display: flex; align-items: center; gap: 4px; padding: 6px; border: 0; background: transparent; color: var(--ink) }
+.sw-tab [role=tab] span { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sw-tab [role=tab] i { background: #52703e; width: 6px; height: 6px; border-radius: 50% }
+.sw-tab .sw-tree-tool { width: 20px }
+#workspace-preview:not([hidden]) { flex-direction: column; overflow: hidden }
+aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display: flex }
+#workspace-preview .sw-panel-header { flex: none }
+#workspace-preview .sw-editor-page { min-height: 0; overflow: auto; align-content: start }
+#workspace-preview .sw-editor-page[hidden] { display: none }
+.sw-file-editor > pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 }
+.sw-file-list { min-height: 10rem }
+#workspace-files .sw-panel-body { display: flex; flex-direction: column; align-items: stretch; min-height: calc(100% - var(--workspace-header-height)) }
+#workspace-files .sw-file-list { flex: 1 }
+.chat-action-list > small { margin: 4px 8px; color: var(--muted); overflow-wrap: anywhere }
+
+.sw-file-list .sw-file-prompt { padding: 6px; border: 0; background: var(--paper) }
+.sw-file-prompt input { min-width: 0; width: 100% }

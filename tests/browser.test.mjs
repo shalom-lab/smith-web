@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, extname, join, resolve } from "node:path"
@@ -266,6 +266,16 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
     await Promise.race([completed.promise, exited, timeout])
     assert.deepEqual(await readFile(join(downloads, "旅行笔记.md")), Buffer.from("第一行，Smith。\n第二行 🧭\n"))
     assert.equal((await readFile(join(downloads, "空白.txt"))).length, 0)
+    const zipName = (await readdir(downloads)).find(name => name.endsWith(".zip"))
+    assert.ok(zipName, "Missing multi-file ZIP download")
+    const zip = await readFile(join(downloads, zipName))
+    for (const [name, bytes] of [["docs/upload-a.bin", Buffer.from([0, 255, 19])], ["docs/upload-b.txt", Buffer.from("second upload")]]) {
+      const pos = zip.indexOf(Buffer.from(name))
+      assert.ok(pos >= 30, "ZIP omitted " + name)
+      const extra = zip.readUInt16LE(pos - 2)
+      const data = pos + Buffer.byteLength(name) + extra
+      assert.deepEqual(zip.subarray(data, data + bytes.length), bytes)
+    }
     assert.ok(requests.length >= 6)
     assert.equal(requests.filter(req => !req.body.stream).length, 2, "Saving the provider triggered an extra generation")
     assert.ok(probes.some(probe => probe.service === "alpha" && probe.key === credentials.alpha))

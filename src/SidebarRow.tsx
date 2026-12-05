@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ComponentProps, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type ComponentProps, type RefObject } from "react"
 
 export type MenuPoint = { x: number; y: number }
 
@@ -56,15 +56,21 @@ export function SidebarRow({ openMenu, onClick, ...props }: ComponentProps<"butt
     onClick={event => { if (!held.current || event.detail === 0) onClick?.(event); held.current = false }}/>
 }
 
-export function ProjectMenu({ point, name, close, manage }: {
-  point: MenuPoint; name: string; close: () => void; manage: () => void
+export function PopupMenu({ point, label, close, children }: {
+  point: MenuPoint; label: string; close: () => void; children: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => { const node = dialog.current!; node.showModal(); return () => node.close() }, [])
   usePopupPosition(dialog, point)
-  return <dialog ref={dialog} aria-label={"项目操作：" + name} className="tools-dialog chat-settings chat-anchored chat-actions-popup"
+  return <dialog ref={dialog} aria-label={label} className="tools-dialog chat-settings chat-anchored chat-actions-popup"
     onClick={event => { if (event.target === dialog.current) close() }}
     onCancel={event => { event.preventDefault(); close() }}>
-    <div className="chat-action-list"><button autoFocus onClick={manage}>管理项目</button></div>
+    <div className="chat-action-list">{children}</div>
   </dialog>
+}
+
+export function ProjectMenu({ point, name, close, manage }: {
+  point: MenuPoint; name: string; close: () => void; manage: () => void
+}) {
+  return <PopupMenu point={point} label={"项目操作：" + name} close={close}><button autoFocus onClick={manage}>管理项目</button></PopupMenu>
 }

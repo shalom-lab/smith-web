@@ -1,5 +1,5 @@
 // Model traffic goes to the local fixture server. The UI, file handles and persisted approvals are real.
-export async function verifyProjects({ frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until }) {
+export async function verifyProjects({ createFile, frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until }) {
   const sessionId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   const rootSelect = () => elements('select[aria-label="项目目录"]')[0]
   const editor = () => elements(".sw-file-editor textarea")[0]
@@ -18,13 +18,6 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
     close.click()
     await until(() => !elements("dialog[open]").length, "Project settings did not close")
   }
-  async function createFile(path, text) {
-    await click("新建文件")
-    setValue(elements(".sw-file-editor input")[0], path)
-    setValue(editor(), text)
-    await click("保存文件")
-    await until(() => button(path) && elements(".sw-file-editor input")[0]?.disabled, "File was not saved: " + path)
-  }
   async function textReply(prompt) {
     await send(prompt)
     await until(() => contains(" / " + prompt) && !button("停止生成"), "Missing fixture response: " + prompt)
@@ -42,7 +35,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await reload()
   await openWorkspace()
   await click("replacement.md")
-  await click("查看源码")
+  if (!editor()) await click("编辑")
   await until(() => editor()?.value === "saved in OPFS", "Reopened chat lost its OPFS files")
   await click("新建独立对话")
   await textReply("private chat one")
@@ -60,7 +53,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await createFile("keep.md", "second workspace")
   await click("private chat one")
   await click("private.md")
-  await click("查看源码")
+  if (!editor()) await click("编辑")
   await until(() => editor()?.value === "first chat only", "First chat lost its own draft workspace")
   async function deleteCurrent() {
     await click("管理当前对话")
@@ -109,7 +102,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await click("independent browser chat")
   await openWorkspace()
   await click("retained.md")
-  await click("查看源码")
+  if (!editor()) await click("编辑")
   await until(() => editor()?.value === "used by another session", "Deleting the owner broke a second session's existing binding")
   await click("收起工作区")
 
@@ -162,6 +155,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await click("返回对话")
   await openWorkspace()
   await click("hello.txt")
+  await click("编辑")
   await until(() => editor()?.value === "Hello from Smith", "Original project file was unreadable")
   const observer = frame.contentWindow.open("/smith-web/", "_blank")
   expect(observer, "Could not open another view of the workspace")
@@ -173,6 +167,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
     otherChat.click()
     const otherFile = await until(() => otherButton("hello.txt"), "The peer could not see its project file")
     otherFile.click()
+    ;(await until(() => otherButton("编辑"), "Missing edit action")).click()
     await until(() => otherEditor()?.value === "Hello from Smith", "The peer did not open the original contents")
     await send("edit project fixture")
     await until(() => button("批准执行") && contains("the team"), "A scoped file edit was missing its approval preview")
@@ -212,7 +207,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   select(selector, other)
   await until(() => rootSelect()?.value === other && button("hello.txt"), "File panel did not switch roots")
   await click("hello.txt")
-  await until(() => editor()?.value === "reference copy", "Same-name file resolved in the wrong root")
+  await until(() => elements(".sw-file-editor pre")[0]?.textContent === "reference copy", "Same-name file resolved in the wrong root")
   await send("project guarded write " + other)
   await until(() => button("批准执行") && contains("pending.txt"), "Missing attached-root write approval")
   await openMenu("手册")
@@ -224,7 +219,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await reload()
   await until(() => button("批准执行") && rootSelect()?.options.length === 2, "Refresh lost the pending project approval or roots")
   select(rootSelect(), other)
-  await until(() => rootSelect()?.value === other && !button("新建文件") && !button("导入文本") && button("hello.txt"),
+  await until(() => rootSelect()?.value === other && !button("添加文件或目录") && !button("编辑") && button("hello.txt"),
     "Read-only root exposed mutating editor actions")
   await click("批准执行")
   await until(() => contains("Project policy denied the stale approval.") && !button("停止生成"),
@@ -257,7 +252,7 @@ export async function verifyProjects({ frame, elements, button, click, openWorks
   await until(() => rootSelect()?.selectedOptions[0]?.text.includes("reference · 主目录") && button("hello.txt"),
     "A project with a native primary used a different filesystem")
   await click("hello.txt")
-  await until(() => editor()?.value === "reference copy", "Archiving removed the original native file")
+  await until(() => elements(".sw-file-editor pre")[0]?.textContent === "reference copy", "Archiving removed the original native file")
   await click("新建独立对话")
   if (elements("#workspace-files").length) await click("收起工作区")
 }

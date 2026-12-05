@@ -1,6 +1,7 @@
 import { validateNativeWorkspacePath } from "../vendor/smith/dist/src/workspace/native-policy.js"
 
 export type FileAction =
+  | { type: "upload"; path: string; file: File }
   | { type: "mkdir"; path: string }
   | { type: "delete"; path: string }
   | { type: "copy" | "move"; path: string; destination: string }
@@ -20,6 +21,11 @@ async function locate(root: Directory, path: string) {
   let parent: FileSystemDirectoryHandle = root
   for (const part of parts) parent = await parent.getDirectoryHandle(part)
   return { parent: parent as Directory, name }
+}
+
+export async function readWorkspaceFile(root: FileSystemDirectoryHandle, path: string) {
+  const { parent, name } = await locate(root as Directory, path)
+  return (await parent.getFileHandle(name)).getFile()
 }
 
 function errorName(error: unknown) {
@@ -97,6 +103,17 @@ export async function applyFileAction(directory: FileSystemDirectoryHandle, acti
   const root = directory as Directory
   const { parent, name } = await locate(root, action.path)
   const entry = await lookup(parent, name)
+  if (action.type === "upload") {
+    if (entry) throw new Error("目标位置已有同名文件或目录")
+    const handle = await parent.getFileHandle(name, { create: true })
+    try { await action.file.stream().pipeTo(await handle.createWritable()) }
+    catch (error) {
+      const current = await lookup(parent, name)
+      if (current && await current.isSameEntry(handle) && (await handle.getFile()).size === 0) await parent.removeEntry(name)
+      throw error
+    }
+    return
+  }
   if (action.type === "mkdir") {
     if (entry) throw new Error("目标位置已有同名文件或目录")
     await parent.getDirectoryHandle(name, { create: true })

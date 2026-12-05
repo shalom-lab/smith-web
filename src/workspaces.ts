@@ -1,4 +1,4 @@
-import { applyFileAction, type FileAction } from "./file-actions"
+import { applyFileAction, readWorkspaceFile, type FileAction } from "./file-actions"
 import { BrowserDirectoryWorkspaceFiles, WorkspaceManager, emitSafely, failure, success, withWorkspaceEvents,
   type EventSink, type Result, type SessionOwnership, type Workspace, type WorkspaceDirectoryListing, type WorkspaceFiles, type WorkspaceRecord } from "smith-agent-harness"
 
@@ -10,6 +10,7 @@ export interface WebWorkspace extends Workspace {
   name: string
   readonly kind: "opfs" | "directory"
   readonly files: WorkspaceFiles & WorkspaceDirectoryListing
+  readFile(path: string): Promise<Result<File>>
   manage(action: FileAction): Promise<Result<void>>
   requestAccess(mode?: "read" | "readwrite"): Promise<Result<void>>
 }
@@ -176,6 +177,7 @@ export class WebWorkspaces {
       })
     }, id)
     return { id, name, kind: "opfs", connected: true, files,
+      readFile: path => use(async m => success(await readWorkspaceFile(m.root, path))),
       manage: action => use(m => this.manage(m.root, id, action)),
       requestAccess: () => use(async () => success(undefined)) }
   }
@@ -199,6 +201,9 @@ export class WebWorkspaces {
     let connected = await readable()
     const files = new BrowserDirectoryWorkspaceFiles(handle, id, this.owner)
     const mount: WebWorkspace = { id, name, kind: "directory", get connected() { return connected }, files: this.observe(files, id),
+      async readFile(path) {
+        try { return success(await readWorkspaceFile(handle, path)) } catch (error) { return errorResult(error) }
+      },
       manage: action => this.manage(handle, id, action),
       async requestAccess(mode = "readwrite") {
         try {

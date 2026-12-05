@@ -12,7 +12,7 @@ async function readText(directory, path) {
   return (await handle.getFile()).text()
 }
 
-export async function verifyDirectoryWorkspace({ frame, elements, button, click, openWorkspace, send, reload, contains, expect, until, setValue }) {
+export async function verifyDirectoryWorkspace({ fileAction, frame, elements, button, click, openWorkspace, send, reload, contains, expect, until, setValue }) {
   const currentId = () => frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   // The runner owns the verification handles so that reloading the application keeps their realm alive.
   const root = await navigator.storage.getDirectory()
@@ -39,7 +39,7 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   const idA = currentId()
   expect(!button("one.md") && !button("draft.md"), "Native listing escaped its current directory")
   await click("media")
-  await click("复制")
+  await fileAction("复制")
   const target = () => elements("form.sw-confirm input")[0]
   setValue(await until(target, "Copy target missing"), "media/child")
   await click("确定")
@@ -55,19 +55,19 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   const copy = await archive.getFileHandle("sample.bin")
   expect(String(new Uint8Array(await (await copy.getFile()).arrayBuffer())) === "0,255,17", "Binary copy changed bytes")
   await click("archive")
-  await click("移动")
+  await fileAction("移动")
   setValue(await until(target, "Move target missing"), "chapters/archive")
   await click("确定")
   await until(() => !target() && button("one.md"), "Move did not expand the destination")
   const moved = await child.getDirectoryHandle("archive")
   await moved.getDirectoryHandle("empty")
   expect(await readText(child, "one.md") === "under chapters", "Folder move changed a sibling")
-  await click("删除")
+  await fileAction("删除")
   await click("确认删除")
   await until(() => !button("archive"), "Directory delete left stale entries")
   await click("one.md")
   await until(() => elements(".sw-file-editor .formatted p")[0]?.textContent === "under chapters", "Markdown preview missing")
-  await click("查看源码")
+  await click("编辑")
   await until(() => elements(".sw-file-editor textarea")[0]?.value === "under chapters", "Directory editor read the wrong file")
   const editor = () => elements(".sw-file-editor textarea")[0]
   setValue(editor(), "my unsaved edit")
@@ -76,17 +76,17 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   await until(() => button("另存为新文件") && !button("保存文件") && editor().value === "my unsaved edit",
     "An external edit did not preserve the draft and offer conflict recovery")
   await click("另存为新文件")
-  setValue(elements(".sw-file-editor input")[0], "chapters/recovered.md")
-  await click("保存文件")
-  await until(() => button("recovered.md") && elements(".sw-file-editor input")[0].disabled, "The draft copy was not committed")
+  setValue(elements("form.sw-confirm input")[0], "chapters/recovered.md")
+  await click("确定")
+  await until(() => button("recovered.md") && !elements("form.sw-confirm input").length, "The draft copy was not committed")
   expect(await readText(child, "recovered.md") === "my unsaved edit", "Saving a copy discarded the draft")
   expect(await readText(child, "one.md") === "edited outside Smith", "Conflict recovery overwrote the external edit")
   await child.removeEntry("recovered.md")
   frame.contentWindow.dispatchEvent(new frame.contentWindow.Event("focus"))
-  await until(() => contains("原文件已移除") && !button("recovered.md") && button("下载到本机") && editor().value === "my unsaved edit",
+  await until(() => contains("原文件已移除") && !button("recovered.md") && button("下载草稿") && editor().value === "my unsaved edit",
     "Refreshing a deleted file left stale content presented as saved")
   await click("另存为新文件")
-  await click("保存文件")
+  await click("确定")
   await until(() => button("recovered.md") && !button("另存为新文件"), "Could not restore a removed file from its retained contents")
   await click("chapters")
   await until(() => button("chapters") && !button("one.md"), "Parent directory listing did not recover")
@@ -98,7 +98,7 @@ export async function verifyDirectoryWorkspace({ frame, elements, button, click,
   const idB = currentId()
   expect(!button("chapters") && !button("批准执行"), "Project A leaked into project B")
   await click("draft.md")
-  await click("查看源码")
+  await click("编辑")
   await until(() => elements(".sw-file-editor textarea")[0]?.value === "original B", "Wrong target for project B editor")
 
   async function restore(id) {

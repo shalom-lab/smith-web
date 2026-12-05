@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
 import { InputQueue } from "./InputQueue"
-import { FilesPanel, SettingsPanel, type FileDraft } from "./Panels"
+import { SettingsPanel } from "./Panels"
+import { FilesPanel } from "./FilesPanel"
+import type { FileTabs } from "./file-tabs"
 import { useChat } from "./useChat"
 import { SidebarRow, ProjectMenu, type MenuPoint } from "./SidebarRow"
 import { ChatSettings } from "./ChatSettings"
@@ -95,7 +97,7 @@ export default function App() {
   const [desktopFilesOpen, setDesktopFilesOpen] = useState(() => layoutPreference(filesDockKey, true))
   const [mobileFilesOpen, setMobileFilesOpen] = useState(false)
   const fileTrigger = useRef<HTMLButtonElement>(null)
-  const fileDrafts = useRef(new Map<string, FileDraft>())
+  const fileTabs = useRef(new Map<string, FileTabs>())
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
@@ -533,7 +535,7 @@ export default function App() {
     {filesOpen && !workspace && openError && <aside className="sw-panel"><p role="alert">{openError}</p>
       <button className="secondary" onClick={() => setRetry(n => n + 1)}>重试打开</button></aside>}
     {!workspacePage && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
-      drafts={fileDrafts.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
+      tabCache={fileTabs.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
       project={project} mounts={mounts} mount={mount} onSelectMount={mountId => { if (scopeId) setMountChoice({ scopeId, mountId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}
     {projectMenu && <ProjectMenu name={chat.projects.find(p => p.id === projectMenu.id)?.name ?? ""} point={projectMenu.point}

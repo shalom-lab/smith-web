@@ -16,6 +16,7 @@ export function scopedWorkspace(scope: ToolScope, mount: WorkspaceMount, physica
       readText: (path, signal) => guarded("read", bound => bound.files.readText(path, signal)),
       writeText: (path, text, revision, signal) => guarded("write", bound => bound.files.writeText(path, text, revision, signal))
     },
+    readFile: path => guarded("read", bound => bound.readFile(path)),
     manage: action => guarded("write", bound => bound.manage(action)),
     requestAccess: () => physical.requestAccess(mount.mode === "read-only" ? "read" : "readwrite")
   }
