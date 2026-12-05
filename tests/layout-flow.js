@@ -151,6 +151,24 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   await until(() => toolbar.querySelector('[aria-label="保存文件"]'), "Missing toolbar save action")
   // Capture the handles returned by real browser windows so the runner can inspect and close them.
   const hostWindow = frame.contentWindow
+  const clipboard = hostWindow.navigator.clipboard
+  const nativeWrite = clipboard.writeText
+  let copiedText
+  clipboard.writeText = async value => { copiedText = value }
+  try {
+    await click("复制文本")
+    await until(() => copiedText === edited && button("复制文本")?.title === "已复制", "Copy did not include the current draft")
+    await click("预览")
+    await until(() => elements(".formatted").length, "Draft preview did not open")
+    copiedText = undefined
+    await click("复制文本")
+    await until(() => copiedText === edited, "Preview copy did not use the same document text")
+    clipboard.writeText = async () => { throw new hostWindow.DOMException("Denied", "NotAllowedError") }
+    await click("复制文本")
+    await until(() => doc().querySelector('#workspace-files [role="alert"]')?.textContent.includes("复制失败"), "Clipboard denial was not explained")
+    await click("编辑")
+    expect(editor()?.value === edited && button("保存文件"), "Copying or clipboard denial changed the draft")
+  } finally { clipboard.writeText = nativeWrite }
   const nativeOpen = hostWindow.open
   const popups = []
   hostWindow.open = (...args) => {
@@ -192,12 +210,12 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   frame.style.width = ""
   await until(() => !doc().querySelector("dialog:modal") && editor()?.value === edited,
     "Returning to the desktop lost the open editor")
-  await click("下载草稿")
+  await click("下载文件")
   // Restoring the input to its saved text lets us leave without a confirmation dialog.
   // Reopening below checks that the download itself did not save the edited text.
   setValue(editor(), saved)
   await createFile("docs/空白.txt", "")
-  await fileAction("下载", "docs/空白.txt")
+  await click("下载文件")
   await until(() => button("空白.txt") && !doc().querySelector("#workspace-files [role=alert]"), "Single-file download did not complete")
   await reload()
   await until(() => button("docs") && !doc().querySelector("dialog:modal"), "Reload did not restore the desktop files panel")

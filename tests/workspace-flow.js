@@ -83,7 +83,7 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
   expect(await readText(child, "one.md") === "edited outside Smith", "Conflict recovery overwrote the external edit")
   await child.removeEntry("recovered.md")
   frame.contentWindow.dispatchEvent(new frame.contentWindow.Event("focus"))
-  await until(() => contains("原文件已移除") && !button("recovered.md") && button("下载草稿") && editor().value === "my unsaved edit",
+  await until(() => contains("原文件已移除") && !button("recovered.md") && button("下载文件") && editor().value === "my unsaved edit",
     "Refreshing a deleted file left stale content presented as saved")
   await click("另存为新文件")
   await click("确定")

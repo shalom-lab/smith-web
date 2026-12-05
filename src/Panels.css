@@ -130,15 +130,20 @@
 .formatted blockquote { margin-inline: 0; border-inline-start: 3px solid #a3b395; padding-inline-start: 1em }
 
 .sw-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-#workspace-preview .sw-panel-header { gap: 4px; padding-inline: 8px }
+#workspace-preview .sw-panel-header { gap: 8px; padding-inline: 10px; background: var(--paper) }
 #workspace-preview .sw-panel-icon { display: none }
-.sw-tabs { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: thin }
-.sw-tab { display: inline-flex; align-items: center; border-bottom: 2px solid transparent; flex: none }
-.sw-tab.active { border-color: #799c40; background: #edf1e4 }
-.sw-tab [role=tab] { display: flex; align-items: center; gap: 4px; padding: 6px; border: 0; background: transparent; color: var(--ink) }
-.sw-tab [role=tab] span { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.sw-tab [role=tab] i { background: #52703e; width: 6px; height: 6px; border-radius: 50% }
-.sw-tab .sw-tree-tool { width: 20px }
+.sw-tabs { display: flex; align-items: center; flex: 1; min-width: 0; gap: 4px; padding-block: 2px; overflow-x: auto; scrollbar-width: thin }
+.sw-tab { display: inline-flex; align-items: center; flex: none; min-width: 0; max-width: min(280px, 100%); height: 34px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: 6px; transition: background-color .12s }
+.sw-tab:hover { background: var(--surface) }
+.sw-tab.active { border-color: var(--line); border-bottom-color: #799c40; background: color-mix(in srgb, var(--lime) 12%, var(--surface)) }
+.sw-tab [role=tab] { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; height: 100%; padding: 0 8px; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px }
+.sw-tab.active [role=tab] { color: var(--ink) }
+.sw-tab [role=tab] svg { flex: none; color: var(--muted) }
+.sw-tab [role=tab] span { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.sw-tab [role=tab] i { flex: none; background: #52703e; width: 5px; height: 5px; border-radius: 50% }
+.sw-tab .sw-tree-tool { flex: none; width: 22px; height: 24px; margin-right: 4px; opacity: 0 }
+.sw-tab.active .sw-tree-tool, .sw-tab:is(:hover,:focus-within) .sw-tree-tool { opacity: 1 }
+@media (hover: none) { .sw-tab .sw-tree-tool { opacity: 1 } }
 #workspace-preview:not([hidden]) { flex-direction: column; overflow: hidden }
 aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display: flex }
 #workspace-preview .sw-panel-header { flex: none }
@@ -175,9 +180,11 @@ aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display:
 .sw-file-operation .sw-operation-actions button { margin: 0; padding: 5px 10px; font: inherit; font-size: 12px; border-radius: 5px }
 .sw-operation-error { color: #914534; overflow-wrap: anywhere }
 
-.sw-renderer-toolbar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 36px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--paper) }
-.sw-renderer-modes { display: flex; gap: 2px }
-.sw-renderer-toolbar button, .sw-renderer-mode { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
+.sw-renderer-toolbar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 38px; padding: 3px 8px; border-bottom: 1px solid var(--line); background: var(--paper) }
+.sw-renderer-tools { display: flex; align-items: center; gap: 8px; margin-left: auto }
+.sw-renderer-exports { display: flex; align-items: center; gap: 2px }
+.sw-renderer-modes { display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface) }
+.sw-renderer-toolbar button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
 .sw-renderer-toolbar button:hover { background: var(--line); color: var(--ink) }
 .sw-renderer-toolbar button[aria-pressed=true] { background: #e6ecd9; color: #4f6d36 }
 #workspace-preview .sw-file-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; gap: 0 }

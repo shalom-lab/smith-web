@@ -47,6 +47,12 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   const [error, setError] = useState("")
   const [readError, setReadError] = useState("")
   const [notice, setNotice] = useState("")
+  const [copied, setCopied] = useState<{ path: string }>()
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(undefined), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
   const input = useRef<HTMLInputElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const uploadParent = useRef("")
@@ -137,6 +143,15 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       if (current && dirty(current)) return current.text
       return unwrap(await workspace.files.readText(path, signal)).text
     })) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
+  }
+  async function copyText(t: FileTab) {
+    setError(""); setNotice("")
+    try {
+      await navigator.clipboard.writeText(t.text)
+      if (!scope.current.signal.aborted) setCopied({ path: t.path })
+    } catch {
+      if (!scope.current.signal.aborted) setError("复制失败，请允许剪贴板访问，或在编辑模式中手动复制。")
+    }
   }
   function confirmDiscard(items: FileTab[], proceed: () => void) {
     const paths = items.filter(dirty).map(t => t.path)
@@ -276,7 +291,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     <div key={t.path} className={"sw-tab" + (t.path === path ? " active" : "")}>
       <SidebarRow type="button" role="tab" tabIndex={t.path === path ? 0 : -1} aria-selected={t.path === path} aria-label={"标签页 " + t.path} title={t.path}
         disabled={busy} openMenu={(_, point) => { if (!working.current) setMenu({ kind: "tabs", path: t.path, point }) }} onClick={() => activate(t.path)}>
-        {dirty(t) && <i aria-label="未保存"/>}<span>{basename(t.path)}</span>
+        <Icon name="file" size={14}/><span>{basename(t.path)}</span>{dirty(t) && <i aria-label="未保存"/>}
       </SidebarRow>
       {icon("关闭 " + t.path, "x", () => closeTabs([t.path]))}
     </div>)}</div>
@@ -349,27 +364,35 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     >
     {tabs.items.map(t => <div className="sw-panel-body sw-editor-page" key={t.path} hidden={t.path !== path} role="tabpanel" aria-label={t.path}>
       <form className="sw-file-editor" onSubmit={e => { e.preventDefault(); void run(() => save(t)) }}>
-        <div className="sw-renderer-toolbar" role="toolbar" aria-label="文件查看方式">
+        <div className="sw-renderer-toolbar" role="toolbar" aria-label="文件工具栏">
           {dirty(t) && !readonly && <div className="sw-renderer-actions">
-            <button type="submit" aria-label="保存文件" title="保存文件" disabled={busy || Boolean(t.conflict)}><Icon name="check" size={16}/></button>
+            <button type="submit" aria-label="保存文件" title="保存文件" disabled={busy || Boolean(t.conflict)}><Icon name="save" size={16}/></button>
             <button type="button" aria-label="放弃修改" title="放弃修改" disabled={busy} onClick={() => {
               confirmDiscard([t], () => void run(async () => {
                 const result = await workspace.files.readText(t.path, scope.current.signal)
                 if (!result.ok && result.code === 404) { tabs.close(new Set([t.path])); return }
                 const latest = unwrap(result); tabs.open({ ...t, ...latest, savedText: latest.text, conflict: undefined })
               }))
-            }}><Icon name="x" size={16}/></button>
-            <button type="button" aria-label="下载草稿" title="下载草稿" onClick={() => downloadBlob(new Blob([t.text]), basename(t.path))}><Icon name="download" size={16}/></button>
+            }}><Icon name="refresh" size={16}/></button>
           </div>}
-          {previewType(t.path) ? <div className="sw-renderer-modes" role="group" aria-label="预览与编辑">
-            <button type="button" aria-label="预览" title="预览" aria-pressed={!t.editing} disabled={busy}
-              onClick={() => tabs.update(t.path, v => ({ ...v, editing: false }))}><Icon name="eye" size={16}/></button>
-            <button type="button" aria-label={readonly ? "查看源码" : "编辑"} title={readonly ? "查看源码（只读）" : "编辑源码"} aria-pressed={t.editing} disabled={busy}
-              onClick={() => tabs.update(t.path, v => ({ ...v, editing: true }))}><Icon name="code" size={16}/></button>
-          </div> : <span className="sw-renderer-mode" title={readonly ? "只读文本" : "文本编辑"}><Icon name="code" size={16}/></span>}
+          <div className="sw-renderer-tools">
+            <div className="sw-renderer-exports" role="group" aria-label="复制与下载">
+              <button type="button" aria-label="复制文本" title={copied?.path === t.path ? "已复制" : "复制文件文本（含未保存修改）"} disabled={busy}
+                onClick={() => void copyText(t)}><Icon name={copied?.path === t.path ? "check" : "copy"} size={16}/></button>
+              <button type="button" aria-label="下载文件" title={dirty(t) ? "下载当前草稿" : "下载文件"} disabled={busy}
+                onClick={() => downloadBlob(new Blob([t.text], { type: "text/plain;charset=utf-8" }), basename(t.path))}><Icon name="download" size={16}/></button>
+              <span className="sw-visually-hidden" role="status">{copied?.path === t.path ? "文本已复制" : ""}</span>
+            </div>
+            {previewType(t.path) && <div className="sw-renderer-modes" role="group" aria-label="预览与编辑">
+              <button type="button" aria-label="预览" title="预览" aria-pressed={!t.editing} disabled={busy}
+                onClick={() => tabs.update(t.path, v => ({ ...v, editing: false }))}><Icon name="eye" size={16}/></button>
+              <button type="button" aria-label={readonly ? "查看源码" : "编辑"} title={readonly ? "查看源码（只读）" : "编辑源码"} aria-pressed={t.editing} disabled={busy}
+                onClick={() => tabs.update(t.path, v => ({ ...v, editing: true }))}><Icon name="code" size={16}/></button>
+            </div>}
+          </div>
         </div>
         {t.editing || !previewType(t.path) ? <textarea aria-label="文件内容" value={t.text} disabled={busy} readOnly={readonly} spellCheck={false}
-          onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice("") }}/> : <FilePreview path={t.path} text={t.text}/>}
+          onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice(""); setCopied(undefined) }}/> : <FilePreview path={t.path} text={t.text}/>}
         {t.conflict && <div className="sw-confirm"><p>{t.conflict === "missing" ? "原文件已移除，当前内容已保留。" : "文件已在别处更改，当前修改已保留。"}</p>
           {!readonly && <button type="button" className="sw-secondary" disabled={busy} onClick={() => void run(() => begin("saveAs", [], "", t))}>另存为新文件</button>}</div>}
       </form>
