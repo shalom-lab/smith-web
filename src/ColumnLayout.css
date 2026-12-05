@@ -1,5 +1,6 @@
-.column-separator { flex: 0 0 6px; position: relative; cursor: col-resize; touch-action: none; background: var(--line); outline-offset: -1px }
-.column-separator::after { content: ""; position: absolute; inset: 0 -3px; z-index: 5 }
+.column-boundary { flex: 0 0 1px; position: relative; min-width: 1px }
+.column-separator { width: 100%; height: 100%; position: relative; cursor: col-resize; touch-action: none; background: var(--line); outline-offset: -1px }
+.column-separator::after { content: ""; position: absolute; inset: 0 -4px; z-index: 5 }
 .column-separator:hover, .column-separator:focus-visible, .column-separator.dragging { background: #87ac52 }
 .app-shell:has(.column-separator.dragging) { user-select: none; cursor: col-resize }
 .app-shell:has(.column-separator.dragging) iframe { pointer-events: none }
@@ -14,3 +15,6 @@
 .column-layout-row label { flex: 1; display: flex; align-items: center; gap: 6px }
 .column-layout-row input { accent-color: #648747 }
 .column-layout-reset { margin-top: 10px; width: 100%; color: var(--muted) }
+
+.column-swap { position: absolute; left: 50%; top: 3px; transform: translateX(-50%); z-index: 6; display: grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--muted); cursor: pointer }
+.column-swap:hover, .column-swap:focus-visible { color: var(--ink); background: #edf1e4; border-color: #87ac52 }

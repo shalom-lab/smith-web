@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react"
 
 const paths = {
+  swap: "M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4",
   copy: "M8 7h12v14H8zM16 7V3H4v14h4",
   trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   move: "M3 7V5h6l2 3h10v12H3v-7m-2 0h12m-4-4 4 4-4 4",

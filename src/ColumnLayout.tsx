@@ -116,10 +116,10 @@ export function ColumnSeparator({ id }: { id: Column }) {
     const value = Math.max(minimum[start.left] - before, Math.min(delta, after - minimum[id]))
     context!.update({ ...start.start, widths: { ...start.widths, [start.left]: before + value, [id]: after - value } }, persist)
   }
-  return <div role="separator" aria-orientation="vertical" aria-label={"调整" + names[left] + "与" + names[id] + "宽度"}
+  return <div className="column-boundary" style={{ order: context.layout.order.indexOf(id) * 2 + 1 }}>
+    <div role="separator" aria-orientation="vertical" aria-label={"调整" + names[left] + "与" + names[id] + "宽度"}
     aria-valuenow={Math.round(context.layout.widths[left] / (context.layout.widths[left] + context.layout.widths[id]) * 100)}
     aria-valuemin={0} aria-valuemax={100} tabIndex={0} className={"column-separator" + (dragging ? " dragging" : "")}
-    style={{ order: context.layout.order.indexOf(id) * 2 + 1 }}
     onPointerDown={e => {
       if (e.button !== 0) return
       e.preventDefault()
@@ -139,4 +139,12 @@ export function ColumnSeparator({ id }: { id: Column }) {
       for (const name of context.visible) widths[name] = document.getElementById(ids[name])!.getBoundingClientRect().width
       resize({ x: 0, left, widths, start: context.layout }, (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 50 : 10), true)
     }}/>
+    <button type="button" className="column-swap" aria-label={"交换" + names[left] + "与" + names[id]}
+      title={"交换" + names[left] + "与" + names[id]} onClick={() => {
+        const order = [...context.layout.order]
+        const before = order.indexOf(left), after = order.indexOf(id)
+        order[before] = id; order[after] = left
+        context.update({ ...context.layout, order })
+      }}><Icon name="swap" size={12}/></button>
+  </div>
 }

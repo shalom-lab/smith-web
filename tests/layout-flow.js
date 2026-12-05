@@ -64,7 +64,17 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   const source = headers[1].querySelector(".sw-workspace-source").getBoundingClientRect()
   expect(source.left >= heading.right && Math.abs(source.top + source.height / 2 - heading.top - heading.height / 2) < 2 &&
     !headers[1].querySelector('.sw-panel-close,[aria-label="添加文件或目录"]'), "Workspace controls must occupy one header row")
-  const separator = await until(() => elements('[role="separator"]').find(el => el.getAttribute("aria-label").includes("对话与文件树")), "Missing column separator")
+  let separator = await until(() => elements('[role="separator"]').find(el => el.getAttribute("aria-label").includes("对话与文件树")), "Missing column separator")
+  expect(separator.getBoundingClientRect().width <= 2, "The separator is visually too wide")
+  await click("交换对话与文件树")
+  await until(() => tree.getBoundingClientRect().left < doc().querySelector("main").getBoundingClientRect().left, "First top control did not swap its columns")
+  await click("交换文件树与对话")
+  await until(() => tree.getBoundingClientRect().left > doc().querySelector("main").getBoundingClientRect().left, "First swap could not be reversed")
+  await click("交换文件树与文件预览")
+  await until(() => preview.getBoundingClientRect().left < tree.getBoundingClientRect().left, "Second top control did not swap its columns")
+  await click("交换文件预览与文件树")
+  await until(() => preview.getBoundingClientRect().left > tree.getBoundingClientRect().left, "Second swap could not be reversed")
+  separator = elements('[role="separator"]').find(el => el.getAttribute("aria-label").includes("对话与文件树"))
   const initialTreeWidth = tree.getBoundingClientRect().width
   separator.focus()
   separator.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }))
