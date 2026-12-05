@@ -6,7 +6,8 @@ import type { WebWorkspace } from "./workspaces"
 export function scopedWorkspace(scope: ToolScope, mount: WorkspaceMount, physical: WebWorkspace,
   accessManager: Pick<ProjectManager, "withMount">): WebWorkspace {
   const mountId = mount.id
-  const id = JSON.stringify([scope.id, mountId])
+  // 草稿归属会话和物理工作区；权限凭证变更不应丢失标签页。
+  const id = JSON.stringify([scope.id, mount.workspaceId])
   const guarded = <T>(access: "read" | "write", work: (bound: WebWorkspace) => Promise<Result<T>>) =>
     accessManager.withMount(scope, mountId, access, () => work(physical))
   return {

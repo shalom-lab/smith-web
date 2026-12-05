@@ -115,6 +115,58 @@ export async function verifyProjects({ createFile, frame, elements, button, clic
   await until(() => editor()?.value === "used by another session", "Deleting the owner broke a second session's existing binding")
   await click("收起工作区")
 
+  const workspaceIds = () => new Promise((resolve, reject) => {
+    const open = indexedDB.open("smith-web-directory-handles")
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const read = db.transaction("directories").objectStore("directories").getAllKeys()
+      read.onsuccess = () => { db.close(); resolve(read.result.sort()) }
+      read.onerror = () => { db.close(); reject(read.error) }
+    }
+  })
+  const folderNames = async () => {
+    const names = []
+    for await (const handle of parent.values()) names.push(handle.name)
+    return names.sort()
+  }
+  const beforeRecords = await workspaceIds(), beforeFolders = await folderNames()
+  await click("新建项目")
+  setValue(await until(() => elements(".project-form input")[0], "Missing failed project form"), "失败项目")
+  select(elements(".project-form select")[0], "opfs")
+  const put = frame.contentWindow.IDBObjectStore.prototype.put
+  frame.contentWindow.IDBObjectStore.prototype.put = function(value, key) {
+    if (key === "smith:projects") throw new frame.contentWindow.DOMException("Injected project save failure", "QuotaExceededError")
+    return put.call(this, value, key)
+  }
+  try {
+    await click("创建项目")
+    await until(() => elements('dialog [role="alert"]').some(el => el.textContent.includes("Injected project save failure")) && button("创建项目"),
+      "Project storage failure was not reported")
+    expect(JSON.stringify(await workspaceIds()) === JSON.stringify(beforeRecords), "Failed project left an orphan workspace record")
+    expect(JSON.stringify(await folderNames()) === JSON.stringify(beforeFolders), "Failed project left an orphan OPFS folder")
+  } finally { frame.contentWindow.IDBObjectStore.prototype.put = put }
+  await closeSettings()
+
+  await openWorkspace()
+  const retainedText = "unsaved text survives access changes"
+  setValue(await until(editor, "Missing editor before permission change"), retainedText)
+  for (const mode of ["read-only", "read-write"]) {
+    await click("工作区管理")
+    const permission = await until(() => elements('select[aria-label="对话权限 ' + sharedSession + '"]')[0],
+      "Missing direct workspace permission")
+    select(permission, mode)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await until(() => !permission.matches(":disabled") && permission.value === mode, "Workspace permission was not saved")
+    await click("返回对话")
+    await until(() => editor()?.value === retainedText && editor().readOnly === (mode === "read-only"),
+      "Changing direct permissions lost the draft or did not apply the new access mode")
+    expect(mode !== "read-only" || editor().readOnly && !button("保存文件") && button("复制文本") && button("下载文件"),
+      "Revoked write access left an editable file or hid draft export")
+  }
+  setValue(editor(), "used by another session")
+  await click("收起工作区")
+
   await click("新建项目")
   setValue(await until(() => elements(".project-form input")[0], "Missing project name"), "手册")
   select(elements(".project-form select")[0], "opfs")

@@ -163,9 +163,21 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
     copiedText = undefined
     await click("复制文本")
     await until(() => copiedText === edited, "Preview copy did not use the same document text")
+    await openLayout()
+    togglePane("文件树")
+    await click("返回对话")
+    await until(() => !tree.getClientRects().length, "File tree did not hide before copying")
     clipboard.writeText = async () => { throw new hostWindow.DOMException("Denied", "NotAllowedError") }
     await click("复制文本")
-    await until(() => doc().querySelector('#workspace-files [role="alert"]')?.textContent.includes("复制失败"), "Clipboard denial was not explained")
+    await until(() => doc().querySelector('#workspace-preview [role="alert"]')?.textContent.includes("复制失败"), "Clipboard denial was not explained in the active file")
+    expect(!doc().querySelector('#workspace-files [role="alert"]')?.textContent.includes("复制失败"),
+      "Copy failure was duplicated in the file tree")
+    clipboard.writeText = async value => { copiedText = value }
+    await click("复制文本")
+    await until(() => !doc().querySelector('#workspace-preview [role="alert"]'), "Successful retry left a stale clipboard error")
+    await openLayout()
+    togglePane("文件树")
+    await click("返回对话")
     await click("编辑")
     expect(editor()?.value === edited && button("保存文件"), "Copying or clipboard denial changed the draft")
   } finally { clipboard.writeText = nativeWrite }

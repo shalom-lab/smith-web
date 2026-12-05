@@ -61,6 +61,10 @@ export function LayoutSettings() {
     <button type="button" className="secondary" onClick={() => update(defaults())}>恢复默认布局</button>
   </section>
 }
+export function useColumnVisible(id: Column) {
+  const context = useContext(Context)
+  return !context?.enabled || context.visible.includes(id)
+}
 export function useRevealColumn() {
   const context = useContext(Context)
   return (id: Column) => context?.reveal(id)

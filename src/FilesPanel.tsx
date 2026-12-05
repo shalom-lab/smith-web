@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react"
 import type { Project, ProjectWorkspace, WorkspaceEntry } from "smith-agent-harness"
 import type { WebHost } from "./host"
 import type { WebWorkspace } from "./workspaces"
-import { useRevealColumn } from "./ColumnLayout"
+import { useColumnVisible, useRevealColumn } from "./ColumnLayout"
 import { Drawer } from "./Panels"
 import { Icon, type IconName } from "./Icons"
 import { PopupMenu, SidebarRow, useContextMenu, type MenuPoint } from "./SidebarRow"
@@ -29,6 +29,7 @@ function topEntries(rows: WorkspaceEntry[]) {
 }
 export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMount, tabCache, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const revealColumn = useRevealColumn()
+  const filesVisible = useColumnVisible("files")
   const tabs = useFileTabs(tabCache, workspace.id)
   const { tab } = tabs
   const [selection, select] = useState<WorkspaceEntry[]>([])
@@ -47,12 +48,12 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   const [error, setError] = useState("")
   const [readError, setReadError] = useState("")
   const [notice, setNotice] = useState("")
-  const [copied, setCopied] = useState<{ path: string }>()
+  const [copyResult, setCopyResult] = useState<{ path: string; error?: string }>()
   useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(undefined), 1800)
+    if (!copyResult || copyResult.error) return
+    const timer = setTimeout(() => setCopyResult(undefined), 1800)
     return () => clearTimeout(timer)
-  }, [copied])
+  }, [copyResult])
   const input = useRef<HTMLInputElement>(null)
   const tabList = useRef<HTMLDivElement>(null)
   const uploadParent = useRef("")
@@ -145,12 +146,12 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     })) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
   }
   async function copyText(t: FileTab) {
-    setError(""); setNotice("")
+    setCopyResult(undefined)
     try {
       await navigator.clipboard.writeText(t.text)
-      if (!scope.current.signal.aborted) setCopied({ path: t.path })
+      if (!scope.current.signal.aborted) setCopyResult({ path: t.path })
     } catch {
-      if (!scope.current.signal.aborted) setError("复制失败，请允许剪贴板访问，或在编辑模式中手动复制。")
+      if (!scope.current.signal.aborted) setCopyResult({ path: t.path, error: "复制失败，请允许剪贴板访问，或在编辑模式中手动复制。" })
     }
   }
   function confirmDiscard(items: FileTab[], proceed: () => void) {
@@ -256,7 +257,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     return <button onClick={() => { setMenu(undefined); setError(""); setNotice(""); action() }}>{label}</button>
   }
   const fileOpen = Boolean(tab && !fileHidden)
-  const panelError = (!operation ? error : "") || readError
+  const panelError = (!operation ? error : "") || (!fileOpen ? readError : "")
   const feedback = <>{panelError && <p className="sw-error" role="alert">{panelError}</p>}
     {notice && <p className="sw-notice" role="status">{notice}</p>}</>
 
@@ -377,11 +378,11 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
           </div>}
           <div className="sw-renderer-tools">
             <div className="sw-renderer-exports" role="group" aria-label="复制与下载">
-              <button type="button" aria-label="复制文本" title={copied?.path === t.path ? "已复制" : "复制文件文本（含未保存修改）"} disabled={busy}
-                onClick={() => void copyText(t)}><Icon name={copied?.path === t.path ? "check" : "copy"} size={16}/></button>
+              <button type="button" aria-label="复制文本" title={copyResult?.path === t.path ? copyResult.error ?? "已复制" : "复制文件文本（含未保存修改）"} disabled={busy}
+                onClick={() => void copyText(t)}><Icon name={copyResult?.path === t.path && !copyResult.error ? "check" : "copy"} size={16}/></button>
               <button type="button" aria-label="下载文件" title={dirty(t) ? "下载当前草稿" : "下载文件"} disabled={busy}
                 onClick={() => downloadBlob(new Blob([t.text], { type: "text/plain;charset=utf-8" }), basename(t.path))}><Icon name="download" size={16}/></button>
-              <span className="sw-visually-hidden" role="status">{copied?.path === t.path ? "文本已复制" : ""}</span>
+              <span className="sw-visually-hidden" role="status">{copyResult?.path === t.path && !copyResult.error ? "文本已复制" : ""}</span>
             </div>
             {previewType(t.path) && <div className="sw-renderer-modes" role="group" aria-label="预览与编辑">
               <button type="button" aria-label="预览" title="预览" aria-pressed={!t.editing} disabled={busy}
@@ -391,12 +392,14 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
             </div>}
           </div>
         </div>
+        {(readError || copyResult?.path === t.path && copyResult.error) &&
+          <p className="sw-error sw-editor-error" role="alert">{readError || copyResult?.error}</p>}
         {t.editing || !previewType(t.path) ? <textarea aria-label="文件内容" value={t.text} disabled={busy} readOnly={readonly} spellCheck={false}
-          onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice(""); setCopied(undefined) }}/> : <FilePreview path={t.path} text={t.text}/>}
+          onChange={e => { const text = e.target.value; tabs.update(t.path, v => ({ ...v, text })); setNotice(""); setCopyResult(undefined) }}/> : <FilePreview path={t.path} text={t.text}/>}
         {t.conflict && <div className="sw-confirm"><p>{t.conflict === "missing" ? "原文件已移除，当前内容已保留。" : "文件已在别处更改，当前修改已保留。"}</p>
           {!readonly && <button type="button" className="sw-secondary" disabled={busy} onClick={() => void run(() => begin("saveAs", [], "", t))}>另存为新文件</button>}</div>}
       </form>
-      {!docked && feedback}
+      {(!docked || !filesVisible) && feedback}
     </div>)}
   </Drawer>}
   {menu && <PopupMenu point={menu.point} label={menu.kind === "tabs" ? "标签页操作" : "文件操作"} close={() => setMenu(undefined)}>

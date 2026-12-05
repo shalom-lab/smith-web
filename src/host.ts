@@ -152,13 +152,24 @@ export async function openWebHost() {
       openWorkspace: (id: string) => workspaces.open(id),
       listProjects: () => projects.list(true),
       async createProject(name: string, primary?: WebWorkspace, createDirectory = false) {
+        let createdWorkspaceId: string | undefined
         if (!primary && createDirectory) {
+          if (!name.trim()) return projects.create(name)
           const opened = await workspaces.create(name.trim() + "文件")
           if (!opened.ok) return opened
           primary = opened.data
+          createdWorkspaceId = primary.id
         }
         if (!primary) return projects.create(name)
-        return workspaces.withConnected(primary.id, ws => projects.create(name, { workspaceId: ws.id, label: ws.name }))
+        const result = await workspaces.withConnected(primary.id, ws =>
+          projects.create(name, { workspaceId: ws.id, label: ws.name })).catch(error =>
+            failure(error instanceof Error ? error.message : String(error)))
+        if (!result.ok && createdWorkspaceId) {
+          const cleanup = await workspaces.records.delete(createdWorkspaceId).catch(error =>
+            failure(error instanceof Error ? error.message : String(error)))
+          if (!cleanup.ok) return failure(result.msg + "。待清理工作区 " + createdWorkspaceId + "：" + cleanup.msg, result.code)
+        }
+        return result
       },
       attachWorkspace(projectId: string, workspace: WebWorkspace, mode: ProjectWorkspaceMode) {
         return workspaces.withConnected(workspace.id, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))
