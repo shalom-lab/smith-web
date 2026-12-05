@@ -10,6 +10,14 @@ export function previewType(path: string) {
   if (/\.html?$/i.test(path)) return "html"
 }
 
+export function FilePreview({ path, text }: { path: string; text: string }) {
+  switch (previewType(path)) {
+    case "html": return <HtmlPreview text={text}/>
+    case "markdown": return <Markdown text={text}/>
+    default: return <pre>{text}</pre>
+  }
+}
+
 export function HtmlPreview({ text }: { text: string }) {
   const source = useMemo(() => {
     // A template is inert. Strip navigation before passing the document to

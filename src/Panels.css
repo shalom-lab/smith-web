@@ -125,6 +125,9 @@
 .sw-tree-tool { display: grid; place-items: center; padding: 0; width: 24px; height: 28px; border: 0; border-radius: 4px; background: transparent; color: var(--muted) }
 .sw-tree-tool:hover, #workspace-files .sw-panel-close:hover { background: var(--line); color: var(--ink) }
 .sw-tree-tool.tool-trash:hover { color: #8b3b28 }
+@media (hover: hover) {
+  .sw-tree-row:not(:hover):not(:focus-within) .sw-preview-link { opacity: 0 }
+}
 #workspace-files :is(.sw-tree-label,.sw-tree-tool):focus-visible { outline: 2px solid #4f8123; outline-offset: -2px }
 @media (pointer: coarse) { .sw-tree-tool { width: 28px; height: 32px } }
 .sw-html-preview { width: 100%; min-height: 320px; background: white; border: 1px solid #d7dccf }

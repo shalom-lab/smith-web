@@ -1,5 +1,6 @@
 import { FileTree } from "./FileTree"
-import { HtmlPreview, Markdown, previewType } from "./Preview"
+import { FilePreview, previewType } from "./Preview"
+import { openPreviewWindow } from "./preview-window"
 import type { WebWorkspace } from "./workspaces"
 import type { FileAction } from "./file-actions"
 import type { WorkspaceEntry } from "smith-agent-harness"
@@ -412,6 +413,19 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       }
     } catch { setError("浏览器未能开始下载，请重试。") }
   }
+  function previewInWindow(path: string, snapshot?: string) {
+    setError("")
+    try {
+      const opened = openPreviewWindow(path, async signal => {
+        if (snapshot !== undefined) return snapshot
+        if (draft && draft.path === path && draft.revision !== null && isDirty(draft)) return draft.text
+        const file = await workspace.files.readText(path, signal)
+        if (!file.ok) throw new Error(file.msg)
+        return file.data.text
+      })
+      if (!opened) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
+    } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+  }
   function newFile(parent: string) {
     if (!mayLeave()) return
     setOperation(null); setFileHidden(false); setPreview(false); setNotice(""); setError("")
@@ -486,7 +500,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
         }}/>
 
       <div className="sw-file-list" aria-label="文件列表">
-        {open && <FileTree workspace={workspace} selected={selection?.path ?? ""} expanded={expanded} update={treeVersion} busy={busy} actions={rowTools} onPick={choose}/>}
+        {open && <FileTree workspace={workspace} selected={selection?.path ?? ""} expanded={expanded} update={treeVersion} busy={busy} actions={rowTools} onPick={choose} onPreview={previewInWindow}/>}
       </div>
       {operation && <form className="sw-confirm" onSubmit={e => { e.preventDefault(); void perform() }}>
         {operation === "delete" ? <p>确定删除「{selection?.path}」{selection?.kind === "directory" ? "及其全部内容" : ""}？</p>
@@ -498,6 +512,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     </div>
   </Drawer>
   {draft && fileOpen && <Drawer title={draft.path.split("/").at(-1) || "新建文件"} id="workspace-preview" icon="file"
+    actions={actionButton("在新窗口预览", "diagonal", () => previewInWindow(draft.path, draft.text))}
     docked={docked} open={open} onClose={closeFile} closeLabel={docked ? "关闭文件预览" : "返回文件树"}>
     <div className="sw-panel-body">
       <form className="sw-file-editor" onSubmit={async event => {
@@ -521,7 +536,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
         <label className="sw-field">文件路径<input required ref={pathField} disabled={busy || readonly || draft.revision !== null} value={draft.path}
           onChange={event => setDraft({ ...draft, path: event.target.value, conflict: undefined })} placeholder="docs/notes.md" spellCheck={false}/></label>
         {previewType(draft.path) && <button className="sw-secondary" type="button" onClick={() => setPreview(p => !p)}>{preview ? "查看源码" : "预览"}</button>}
-        {preview && previewType(draft.path) ? previewType(draft.path) === "html" ? <HtmlPreview text={draft.text}/> : <Markdown text={draft.text}/>
+        {preview && previewType(draft.path) ? <FilePreview path={draft.path} text={draft.text}/>
           : <label className="sw-field">文件内容<textarea rows={10} disabled={busy} readOnly={readonly} value={draft.text} spellCheck={false}
           onChange={event => { setNotice(""); setDraft({ ...draft, text: event.target.value }) }}/></label>}
         <div className="sw-actions sw-file-actions">

@@ -12,6 +12,7 @@ interface Props {
   busy: boolean
   actions: ReactNode
   onPick(entry: WorkspaceEntry): void
+  onPreview(path: string): void
 }
 
 export function FileTree(props: Props) {
@@ -41,6 +42,9 @@ export function FileTree(props: Props) {
           {folder && <Icon name="chevron" size={11}/>}
           <Icon name={folder ? "folder" : "file"} size={15}/><span>{entry.path.split("/").at(-1)}</span>
         </button>
+        {!folder && <button type="button" className="sw-tree-tool sw-preview-link" disabled={props.busy}
+          aria-label={"在新窗口预览 " + entry.path} title="在新窗口预览" onClick={() => props.onPreview(entry.path)}>
+          <Icon name="diagonal" size={14}/></button>}
         {selected && props.actions}
       </div>
       {open && <FileTree {...props} directory={entry.path}/>}

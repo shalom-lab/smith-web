@@ -84,6 +84,32 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
   }
   expect(copies.length === 1 && copies[0] === saved, "Private file was not written to its own OPFS workspace")
   setValue(editor(), edited)
+  // Capture the handles returned by real browser windows so the runner can inspect and close them.
+  const hostWindow = frame.contentWindow
+  const nativeOpen = hostWindow.open
+  const popups = []
+  hostWindow.open = (...args) => {
+    const popup = nativeOpen.apply(hostWindow, args)
+    if (popup) popups.push(popup)
+    return popup
+  }
+  try {
+    await click("在新窗口预览")
+    await until(() => popups[0]?.document.querySelector(".formatted p")?.textContent.includes("第二行 🧭"), "Markdown preview lost the unsaved edit")
+    await click("在新窗口预览 hello.txt")
+    await until(() => popups[1]?.document.querySelector("main > pre")?.textContent === "Hello from Smith", "Tree preview did not read the other file")
+    expect(popups.length === 2 && popups.every(popup => !popup.closed && popup.opener === null) && editor().value === edited,
+      "Opening two independent previews replaced the editor or retained an opener")
+    popups[1].close()
+    expect(!popups[0].closed && popups[0].document.title.includes(path), "Closing one preview affected the other")
+    hostWindow.open = () => null
+    await click("在新窗口预览")
+    await until(() => doc().querySelector('#workspace-files [role="alert"]')?.textContent.includes("拦截") && editor().value === edited,
+      "Blocked popup did not preserve the editor and explain the failure")
+  } finally {
+    hostWindow.open = nativeOpen
+    for (const popup of popups) popup.close()
+  }
   await click("收起工作区")
   await click("展开工作区")
   await until(() => editor()?.value === edited, "Collapsing the desktop workspace discarded a file edit")
@@ -137,4 +163,14 @@ export async function verifyFiles({ frame, doc, elements, setValue, click, butto
     const preview = elements('iframe[title="HTML 预览"]')[0]
     return preview?.getAttribute("sandbox") === "" && preview.srcdoc.includes("静态预览") && !preview.srcdoc.includes("<script>")
   }, "HTML preview was missing or active")
+  let report
+  const openReport = frame.contentWindow.open
+  frame.contentWindow.open = (...args) => (report = openReport.apply(frame.contentWindow, args))
+  try {
+    await click("在新窗口预览")
+    await until(() => {
+      const html = report?.document.querySelector('iframe[title="HTML 预览"]')
+      return html?.getAttribute("sandbox") === "" && html.srcdoc.includes("静态预览") && !html.srcdoc.includes("<script>")
+    }, "Detached HTML did not use the isolated preview")
+  } finally { frame.contentWindow.open = openReport; report?.close() }
 }
