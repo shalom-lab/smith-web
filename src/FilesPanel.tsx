@@ -143,6 +143,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     })) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
   }
   function closeTabs(paths: string[]) {
+    if (working.current) return
     const closing = new Set(paths)
     if (confirmDiscard(tabs.items.filter(t => closing.has(t.path)))) tabs.close(closing)
   }
@@ -243,7 +244,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     {(project || mounts.length > 1) && mount ? <select aria-label="项目目录" title={mount.label + " · " + (mount.mode === "read-only" ? "只读" : "可读写") + " · " + location} value={mount.id} disabled={busy || switching}
       onChange={event => onSelectMount(event.target.value)}>{mounts.map(item => <option key={item.id} value={item.id}>
         {item.label}{mounts.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
-        {project && item.id === mounts[0].id ? " · 主目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+        {project && item.id === project.defaultMountId ? " · 默认目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
       </option>)}</select> : <span title={workspace.name + " · " + location}>{workspace.name}</span>}
     {!project && host.canPickWorkspace && <button type="button" disabled={busy || switching} aria-label="打开本地文件夹"
       title="打开本地文件夹并新建对话" onClick={() => void run(onOpenDirectory)}><Icon name="folder" size={14}/></button>}
@@ -268,7 +269,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   }}>{tabs.items.map(t =>
     <div key={t.path} className={"sw-tab" + (t.path === path ? " active" : "")}>
       <SidebarRow type="button" role="tab" tabIndex={t.path === path ? 0 : -1} aria-selected={t.path === path} aria-label={"标签页 " + t.path} title={t.path}
-        disabled={busy} openMenu={(_, point) => setMenu({ kind: "tabs", path: t.path, point })} onClick={() => activate(t.path)}>
+        disabled={busy} openMenu={(_, point) => { if (!working.current) setMenu({ kind: "tabs", path: t.path, point }) }} onClick={() => activate(t.path)}>
         {dirty(t) && <i aria-label="未保存"/>}<span>{basename(t.path)}</span>
       </SidebarRow>
       {icon("关闭 " + t.path, "x", () => closeTabs([t.path]))}

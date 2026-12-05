@@ -36,7 +36,7 @@ export function ChatSettings({ host, session, active, current, point, projects, 
     return () => { valid = false }
   }, [active, host, isCurrent, session.id, session.updatedAt])
   const state = current ?? background
-  const idle = !active && state?.idle
+  const idle = Boolean(session.deleting) || !active && state?.idle
   useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()

@@ -84,3 +84,6 @@
   .wd-detail { padding: 16px }
   .wd-unlink { font-size: 11px }
 }
+
+.wd-direct-actions { display: grid; gap: 4px; justify-items: end; flex: none }
+.wd-direct-actions select { font-size: 11px; padding: 3px 5px; max-width: 90px }

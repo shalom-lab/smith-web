@@ -63,8 +63,8 @@ export async function openWebHost() {
   const events = new EventBus()
   const owner = new BrowserOwnership(databaseName)
   const models = new BrowserModelSettings(localStorage, store, owner, events)
-  const projects = new ProjectManager(new StoredProjects(store, owner), events)
   const directory = new StoredSessionDirectory(store, owner)
+  const projects = new ProjectManager(new StoredProjects(store, owner), events, directory)
   const workspaces = new WebWorkspaces(databaseName, owner, events, async id => {
     const sessions = await directory.read()
     if (!sessions.ok) return sessions
@@ -151,12 +151,13 @@ export async function openWebHost() {
       pickWorkspace: (mode?: "read" | "readwrite") => workspaces.pick(mode),
       openWorkspace: (id: string) => workspaces.open(id),
       listProjects: () => projects.list(true),
-      async createProject(name: string, primary?: WebWorkspace) {
-        if (!primary) {
+      async createProject(name: string, primary?: WebWorkspace, createDirectory = false) {
+        if (!primary && createDirectory) {
           const opened = await workspaces.create(name.trim() + "文件")
           if (!opened.ok) return opened
           primary = opened.data
         }
+        if (!primary) return projects.create(name)
         return workspaces.withConnected(primary.id, ws => projects.create(name, { workspaceId: ws.id, label: ws.name }))
       },
       attachWorkspace(projectId: string, workspace: WebWorkspace, mode: ProjectWorkspaceMode) {

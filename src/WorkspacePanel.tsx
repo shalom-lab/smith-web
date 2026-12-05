@@ -85,11 +85,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
   useLayoutEffect(() => { setAction(value => value === "create" ? value : undefined); setError(""); setTarget("") }, [row?.id])
   const links = usage.get(row?.id ?? "") ?? empty
   const used = Boolean(links.projects.length || links.sessions.length)
-  const blocked = links.projects.some(({ project }) => project.archived) ||
-    links.sessions.some(({ session }) => session.projectId && !activeProjects.has(session.projectId))
-    ? "归档或不可用项目仍保留关联，无法移除此工作区。"
-    : links.projects.some(({ project, mount }) => project.workspaces[0]?.id === mount.id)
-      ? "这是项目主目录，无法解除关联。" : "请先解除下方关联。"
+  const blocked = "请先解除下方关联。"
   const linkedProjects = new Set(links.projects.map(r => r.project.id))
   const linkedSessions = new Set(links.sessions.map(r => r.session.id))
   const projectChoices = projects.filter(p => !p.archived && !linkedProjects.has(p.id))
@@ -177,12 +173,11 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
           <section className="wd-references"><h3>关联项目 <small>{links.projects.length}</small></h3>
             {!links.projects.length && <p className="wd-empty">暂无项目关联</p>}
             <ul>{links.projects.map(({ project, mount }) => {
-              const primary = mount.id === project.workspaces[0]?.id
+              const primary = mount.id === project.defaultMountId
               return <li key={project.id}><Icon name="folder" size={16}/><div className="wd-reference-content">
-                <button className="wd-link" disabled={project.archived} onClick={() => openProject(project.id)} title={project.name}>{project.name}</button>
-                <small>{project.archived ? "已归档 · 已停用" : modeName(mount)} · {primary ? "主目录" : "附加目录"}</small></div>
-                {!project.archived && !primary && <button className="wd-unlink" onClick={() => void run(async () => { unwrap(await host.projects.detach(project.id, mount.id)) })}>解除关联</button>}
-                {(primary || project.archived) && <span className="wd-retained" title={project.archived ? "归档项目保留目录关联" : "项目主目录需要保留"}>{project.archived ? "归档保留" : "主目录"}</span>}
+                <button className="wd-link" onClick={() => openProject(project.id)} title={project.name}>{project.name}</button>
+                <small>{project.archived ? "已归档 · 已停用" : modeName(mount)} · {primary ? "默认目录" : "关联目录"}</small></div>
+                <button className="wd-unlink" onClick={() => void run(async () => { unwrap(await host.projects.detach(project.id, mount.id)) })}>解除关联</button>
               </li>
             })}</ul>
           </section>
@@ -192,10 +187,13 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
               const inactive = session.projectId && !activeProjects.has(session.projectId)
               return <li key={session.id}><Icon name="chat" size={16}/><div className="wd-reference-content">
                 <button className="wd-link" title={session.title} onClick={() => openSession(session.id)}>{session.title}</button>
-                <small title={inherited?.project.name}>{inherited ? "继承自 " + inherited.project.name : "直接关联"}{inherited && direct ? " · 同时直接关联" : ""} · {inactive ? "已停用" : modeName((inherited?.mount ?? direct)!)}</small></div>
-                {direct && !inactive ? <button className="wd-unlink" title={inherited ? "解除直接关联后，项目继承仍保留" : "解除关联后，文件保留"} onClick={() => void run(async () => {
-                  unwrap(await host.chats.workspaces.detach(session.id, direct.id))
-                })}>解除直接关联</button> : <span className="wd-retained" title={inactive ? "项目不可用，当前关联已停用" : "在项目处管理继承的工作区"}>{inactive ? "已停用" : "项目继承"}</span>}
+                <small title={inherited?.project.name}>{inherited ? "继承自 " + inherited.project.name : "直接关联"}{inherited && direct ? " · 直接权限被覆盖" : ""} · {inactive ? "已停用" : modeName((inherited?.mount ?? direct)!)}</small></div>
+                {direct ? <div className="wd-direct-actions"><select aria-label={"对话权限 " + session.id} title={inherited ? "直接权限被项目覆盖，移出项目后恢复" : "修改这条会话的目录权限"}
+                  value={direct.mode} onChange={e => void run(async () => { unwrap(await host.chats.workspaces.update(session.id, direct.id, { mode: e.target.value as WorkspaceMount["mode"] })) })}>
+                  <option value="read-only">只读</option><option value="read-write">可读写</option></select>
+                  <button className="wd-unlink" title={inherited ? "解除直接关联后，项目继承仍保留" : "解除关联后，文件保留"} onClick={() => void run(async () => {
+                    unwrap(await host.chats.workspaces.detach(session.id, direct.id))
+                  })}>解除直接关联</button></div> : <span className="wd-retained" title="在项目处管理继承的工作区">{inactive ? "已停用" : "项目继承"}</span>}
               </li>
             })}</ul>
           </section>

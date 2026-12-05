@@ -234,16 +234,26 @@ export class WebWorkspaces {
   }
 
   async create(name = "浏览器工作区"): Promise<Result<WebWorkspace>> {
+    if (typeof navigator.storage?.getDirectory !== "function") return failure("此浏览器无法使用 OPFS 私有工作区", 501)
     const id = "opfs-" + crypto.randomUUID()
     if (name === "浏览器工作区") name += " " + id.slice(-4)
-    try {
-      const root = await this.browserRoot(id, true)
-      const registered = await this.records.add({ id, name, binding: null })
-      if (!registered.ok) return registered
-      const workspace = this.opfsWorkspace(id, name, root)
-      this.workspaces.set(id, workspace)
-      return success(workspace)
-    } catch (error) { return errorResult(error) }
+    let registered = false
+    const result = await this.owner.runExclusive("workspace-binding:" + id, async () => {
+      const added = await this.records.add({ id, name, binding: null })
+      if (!added.ok) return added
+      registered = true
+      try {
+        const root = await this.browserRoot(id, true)
+        const workspace = this.opfsWorkspace(id, name, root)
+        this.workspaces.set(id, workspace)
+        return success(workspace)
+      } catch (error) { return errorResult(error) }
+    })
+    if (!result.ok && registered) {
+      const cleanup = await this.records.delete(id)
+      if (!cleanup.ok) return failure(result.msg + "。待清理工作区 " + id + "：" + cleanup.msg, result.code)
+    }
+    return result
   }
 
   async pick(mode: "read" | "readwrite" = "readwrite"): Promise<Result<WebWorkspace | null>> {

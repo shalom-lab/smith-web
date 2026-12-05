@@ -31,7 +31,7 @@ async function click(text) {
 }
 
 async function fileAction(label, path, tab = false) {
-  const row = await until(() => tab ? elements('[role="tab"]').find(el => el.title === path)
+  const row = await until(() => tab ? elements('[role="tab"]').find(el => el.title === path && !el.disabled)
     : path === null ? elements(".sw-file-list")[0] : path === undefined ? elements('.sw-tree-label[aria-pressed=true]')[0]
       : elements(".sw-tree-label").find(el => el.dataset.path === path), "Missing context target: " + path)
   row.dispatchEvent(new frame.contentWindow.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 60, clientY: 80 }))
@@ -397,6 +397,22 @@ async function main() {
   expect(!frame.contentWindow.opfsCalls, "Opening the pure chat touched OPFS")
   sessionStorage.removeItem("test-no-opfs")
   await reload()
+  const originalAdd = frame.contentWindow.IDBObjectStore.prototype.add
+  const originalDirectory = frame.contentWindow.navigator.storage.getDirectory
+  let physicalCalls = 0
+  frame.contentWindow.navigator.storage.getDirectory = function() { physicalCalls++; return originalDirectory.call(this) }
+  frame.contentWindow.IDBObjectStore.prototype.add = function(...args) {
+    if (this.name === "directories") throw new frame.contentWindow.DOMException("registry fixture unavailable", "QuotaExceededError")
+    return originalAdd.apply(this, args)
+  }
+  try {
+    await click("添加浏览器工作区")
+    await until(() => contains("registry fixture unavailable"), "Registration failure was not reported")
+    expect(physicalCalls === 0, "An unregistered OPFS directory was created")
+  } finally {
+    frame.contentWindow.IDBObjectStore.prototype.add = originalAdd
+    frame.contentWindow.navigator.storage.getDirectory = originalDirectory
+  }
   await click("添加浏览器工作区")
   await until(() => contains("工作区里还没有文件"), "Adding a workspace did not open the tree")
   await click("收起工作区")

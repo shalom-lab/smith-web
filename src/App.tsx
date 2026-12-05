@@ -286,7 +286,7 @@ export default function App() {
     if (panel === "chat" && !managedSession) closeManagement()
   }, [panel, managedSession])
   useEffect(() => {
-    if (panel === "project" && managedProjectId && (!managedProject || managedProject.archived)) setPanel(null)
+    if (panel === "project" && managedProjectId && !managedProject) setPanel(null)
   }, [panel, managedProjectId, managedProject])
   async function send(continuation = false) {
     const message = continuation ? "请从上一条回复截断的地方继续。" : draft.trim()
@@ -387,7 +387,7 @@ export default function App() {
     return <ul>{rows.map(row => <li key={row.id}><SidebarRow openMenu={(element, point) => manage(row.id, element, point)} onMouseDown={rememberCaret}
       title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
       onClick={() => choose(row.id)} disabled={!host || chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
-      {row.unreadable && <small className="chat-unreadable">读取失败</small>}</SidebarRow></li>)}</ul>
+      {row.deleting ? <small className="chat-unreadable">待清理</small> : row.unreadable && <small className="chat-unreadable">读取失败</small>}</SidebarRow></li>)}</ul>
   }
   const byProject = new Map<string | undefined, SessionMeta[]>()
   for (const row of chat.sessions) {
@@ -396,11 +396,11 @@ export default function App() {
     else byProject.set(row.projectId, [row])
   }
   const independent = byProject.get(undefined) ?? []
-  const archived = chat.projects.filter(item => item.archived && byProject.has(item.id))
+  const archived = chat.projects.filter(item => item.archived)
   const missing = [...byProject.keys()].filter(key => key && !chat.projects.some(item => item.id === key))
   function projectGroup(item: Project) {
     return <div key={item.id} className="project-group">
-      <div className="project-row"><SidebarRow openMenu={item.archived ? undefined : (el, point) => { managementTrigger.current = el; setProjectMenu({ id: item.id, point }) }} type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
+      <div className="project-row"><SidebarRow openMenu={(el, point) => { managementTrigger.current = el; setProjectMenu({ id: item.id, point }) }} type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
         disabled={chat.creating} title={item.name} onClick={() => item.archived
           ? choose(byProject.get(item.id)?.[0]?.id ?? null) : choose(null, item.id)}>
         <Icon name="folder" size={15}/><span>{item.name}</span></SidebarRow>
@@ -457,7 +457,8 @@ export default function App() {
         {projectClosed && <p className="notice">{project?.archived ? "项目已归档，可在此查看对话历史。" : "此项目当前不可用，已保留对话历史。"}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
         {welcome && <Welcome demo={demo} onPick={(text, needsWorkspace) => { if (needsWorkspace && !workspaceId && canAddWorkspace) void addFiles(text); else setDraft(text); input.current?.focus() }}/>}
-        {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
+        {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.chats.delete(session.id).then(async result => { if (!result.ok) chat.setError(result.msg); await chat.refreshSession(session.id) })}>重试删除对话</button></p>}
+      {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
         <History messages={view.history}/>
         {!live && last?.role === "assistant" && last.stopReason === "length" &&

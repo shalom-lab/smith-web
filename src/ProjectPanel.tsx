@@ -25,12 +25,11 @@ function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspa
   const [confirm, setConfirm] = useState(false)
   const changed = label.trim() !== mount.label || mode !== mount.mode
   return <form className="project-root" onSubmit={event => { event.preventDefault(); save(label.trim(), mode) }}>
-    <div className="project-root-heading"><Icon name="folder" size={16}/><strong>{primary ? "主目录" : "附加目录"}</strong>
-      {!primary && <button type="button" className="sw-link" onClick={() => setConfirm(true)}>移除目录</button>}
+    <div className="project-root-heading"><Icon name="folder" size={16}/><strong>{primary ? "默认目录" : "关联目录"}</strong>
+      {<button type="button" className="sw-link" onClick={() => setConfirm(true)}>移除目录</button>}
     </div>
     <label className="sw-field">目录名称<input required value={label} onChange={event => setLabel(event.target.value)}/></label>
-    {primary ? <small>可读写 · 文件工具默认使用此目录</small> :
-      <label className="sw-field">目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectWorkspace["mode"])}>
+    {<label className="sw-field">目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectWorkspace["mode"])}>
         <option value="read-only">只读</option><option value="read-write">可读写</option></select></label>}
     {changed && <button className="sw-primary" type="submit" disabled={!label.trim()}>保存目录设置</button>}
     {confirm && <div className="sw-confirm"><p>从项目移除「{mount.label}」？文件仍保存在原位置。</p>
@@ -41,11 +40,12 @@ function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspa
 
 export function ProjectPanel({ host, project, onChange, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
-  const [primary, setPrimary] = useState("opfs")
+  const [primary, setPrimary] = useState("none")
   const [mode, setMode] = useState<ProjectWorkspace["mode"]>("read-only")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [archive, setArchive] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   async function apply(operation: () => Promise<Project | undefined>, created = false) {
     if (busy) return
     setBusy(true); setError("")
@@ -53,7 +53,7 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
       const updated = await operation()
       if (!updated) return
       await onChange(created ? updated : undefined)
-      if (created || updated.archived) onClose()
+      if (created || updated.archived !== project?.archived) onClose()
     } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setBusy(false) }
   }
@@ -64,15 +64,16 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
       if (project) return unwrap(await host.projects.rename(project.id, name.trim()))
       const directory = primary === "directory" ? unwrap(await host.pickWorkspace("readwrite")) : undefined
       if (directory === null) return
-      return unwrap(await host.createProject(name.trim(), directory))
+      return unwrap(await host.createProject(name.trim(), directory, primary === "opfs"))
     }, !project)
   }
   return <Drawer title={project ? "项目设置" : "新建项目"} icon="folder" onClose={() => { if (!busy) onClose() }}>
     <fieldset className="sw-panel-body project-body" disabled={busy}>
       <form className="project-form" onSubmit={submit}>
-        <label className="sw-field">项目名称<input required autoFocus value={name} placeholder="例如，写作素材"
+        <label className="sw-field">项目名称<input required autoFocus disabled={project?.archived} title={project?.archived ? "恢复项目后可改名" : undefined} value={name} placeholder="例如，写作素材"
           onChange={event => setName(event.target.value)}/></label>
-        {!project && <label className="sw-field">主目录<select value={primary} onChange={event => setPrimary(event.target.value)}>
+        {!project && <label className="sw-field">初始工作区<select value={primary} onChange={event => setPrimary(event.target.value)}>
+          <option value="none">暂不关联目录</option>
           <option value="opfs">浏览器私有目录</option>
           {host.canPickWorkspace && <option value="directory">本地文件夹</option>}
         </select></label>}
@@ -81,12 +82,17 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
       </form>
       {project && <>
         <section className="project-roots"><h3>项目目录</h3>
-          {project.workspaces.map(mount => <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
-            primary={mount.id === project.workspaces[0].id}
+          {project.archived ? <p>项目已归档。可解除目录关联或恢复项目。</p> : <label className="sw-field">默认工作区
+            <select aria-label="默认工作区" value={project.defaultMountId ?? ""} onChange={e => void apply(async () => unwrap(await host.projects.setDefaultMount(project.id, e.target.value || null)))}>
+              <option value="">不设默认目录</option>{project.workspaces.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select></label>}
+          {!project.workspaces.length && <p>暂未关联工作区。</p>}
+          {project.workspaces.map(mount => project.archived ? <div key={mount.id} className="project-root"><strong>{mount.label}</strong><button className="sw-secondary" onClick={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}>解除目录关联</button></div> : <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
+            primary={mount.id === project.defaultMountId}
             save={(label, access) => void apply(async () => unwrap(await host.projects.updateMount(project.id, mount.id,
               { ...(label !== mount.label && { label }), ...(access !== mount.mode && { mode: access }) })))}
             detach={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}/>)}
-          {host.canPickWorkspace && <div className="project-attach">
+          {!project.archived && host.canPickWorkspace && <div className="project-attach">
             <label className="sw-field">新目录权限<select value={mode} onChange={event => setMode(event.target.value as ProjectWorkspace["mode"])}>
               <option value="read-only">只读</option><option value="read-write">可读写</option></select></label>
             <button type="button" className="sw-secondary" onClick={() => void apply(async () => {
@@ -95,10 +101,18 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
             })}><Icon name="plus" size={16}/>添加本地目录</button>
           </div>}
         </section>
-        {archive ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
+        {project.archived ? <button className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.restore(project.id)))}>恢复项目</button> : archive ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
           <button type="button" className="sw-secondary" onClick={() => setArchive(false)}>取消</button>
           <button type="button" className="sw-danger" onClick={() => void apply(async () => unwrap(await host.projects.archive(project.id)))}>确认归档</button>
         </div> : <button type="button" className="sw-link" onClick={() => setArchive(true)}>归档项目</button>}
+        {deleting ? <div className="sw-confirm"><p>删除项目记录？请先移出或删除关联会话，工作区文件会保留。</p>
+          <button className="sw-secondary" onClick={() => setDeleting(false)}>取消</button>
+          <button className="sw-danger" onClick={async () => {
+            setBusy(true); setError("")
+            try { unwrap(await host.projects.delete(project.id)); await onChange(); onClose() }
+            catch (err) { setError(err instanceof Error ? err.message : String(err)) }
+            finally { setBusy(false) }
+          }}>确认删除项目</button></div> : <button className="sw-link" onClick={() => setDeleting(true)}>删除项目</button>}
       </>}
       {error && <p className="sw-error" role="alert">{error}</p>}
     </fieldset>
