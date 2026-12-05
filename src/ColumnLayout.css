@@ -1,0 +1,16 @@
+.column-separator { flex: 0 0 6px; position: relative; cursor: col-resize; touch-action: none; background: var(--line); outline-offset: -1px }
+.column-separator::after { content: ""; position: absolute; inset: 0 -3px; z-index: 5 }
+.column-separator:hover, .column-separator:focus-visible, .column-separator.dragging { background: #87ac52 }
+.app-shell:has(.column-separator.dragging) { user-select: none; cursor: col-resize }
+.app-shell:has(.column-separator.dragging) iframe { pointer-events: none }
+.column-layout-trigger { position: fixed; bottom: 10px; right: 10px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); font: inherit; font-size: 12px }
+.column-layout-dialog { position: fixed; inset: auto 10px 45px auto; margin: 0; padding: 12px; width: min(260px, calc(100vw - 24px)); border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--paper); box-shadow: 0 8px 30px #17200f26; font: inherit; font-size: 13px }
+.column-layout-dialog::backdrop { background: transparent }
+.column-layout-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px }
+.column-layout-dialog button { display: inline-grid; place-items: center; border: 0; border-radius: 4px; background: transparent; color: inherit; padding: 5px; font: inherit }
+.column-layout-dialog button:hover { background: var(--line) }
+.column-layout-dialog button:disabled { opacity: .35 }
+.column-layout-row { display: flex; align-items: center; gap: 6px; padding-block: 5px }
+.column-layout-row label { flex: 1; display: flex; align-items: center; gap: 6px }
+.column-layout-row input { accent-color: #648747 }
+.column-layout-reset { margin-top: 10px; width: 100%; color: var(--muted) }

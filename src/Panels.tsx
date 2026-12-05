@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { OPENAI_COMPATIBLE_PRESETS, OPENAI_PROTOCOLS, type OpenAIProtocol, type Result } from "smith-agent-harness"
+import { ColumnSeparator, useDockColumn } from "./ColumnLayout"
 import { Icon, type IconName } from "./Icons"
 import type { WebHost } from "./host"
 import { ProviderModelPicker } from "./ProviderModelPicker"
@@ -12,6 +13,7 @@ export function Drawer({ title, icon, onClose, children, docked = false, open = 
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  const column = useDockColumn(id, docked && open)
   useEffect(() => {
     const dialog = ref.current
     if (!dialog || !open) return
@@ -21,7 +23,7 @@ export function Drawer({ title, icon, onClose, children, docked = false, open = 
   const header = <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>
     <h2 id={titleId} className={tabs ? "sw-visually-hidden" : undefined}>{title}</h2>{tabs}{actions}{!docked && <button type="button" className="sw-panel-close" aria-label={closeLabel} title={closeLabel} onClick={onClose}><Icon name="x"/></button>}
   </header>
-  if (docked) return <aside id={id} className="sw-panel sw-file-dock" hidden={!open} tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside>
+  if (docked) return <><ColumnSeparator id={id === "workspace-files" ? "files" : "preview"}/><aside id={id} className="sw-panel sw-file-dock" hidden={!open || column.hidden} style={column.style} tabIndex={-1} aria-labelledby={titleId}>{header}{children}</aside></>
   return <dialog id={id} ref={ref} className="sw-panel sw-drawer" aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {

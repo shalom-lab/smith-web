@@ -64,6 +64,47 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   const source = headers[1].querySelector(".sw-workspace-source").getBoundingClientRect()
   expect(source.left >= heading.right && Math.abs(source.top + source.height / 2 - heading.top - heading.height / 2) < 2 &&
     !headers[1].querySelector('.sw-panel-close,[aria-label="添加文件或目录"]'), "Workspace controls must occupy one header row")
+  const separator = await until(() => elements('[role="separator"]').find(el => el.getAttribute("aria-label").includes("对话与文件树")), "Missing column separator")
+  const initialTreeWidth = tree.getBoundingClientRect().width
+  separator.focus()
+  separator.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }))
+  await until(() => tree.getBoundingClientRect().width < initialTreeWidth - 25, "Column resize did not redistribute width")
+  const draggedWidth = tree.getBoundingClientRect().width
+  const capture = separator.setPointerCapture
+  separator.setPointerCapture = () => {}
+  try {
+    const pointer = (type, clientX) => separator.dispatchEvent(new frame.contentWindow.PointerEvent(type,
+      { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX }))
+    pointer("pointerdown", 700)
+    pointer("pointermove", 670)
+    await until(() => tree.getBoundingClientRect().width > draggedWidth + 20, "Dragging the separator did not change width")
+    pointer("pointerup", 670)
+  } finally { separator.setPointerCapture = capture }
+  const layoutSaved = JSON.parse(frame.contentWindow.localStorage.getItem("smith-web-column-layout"))
+  expect(layoutSaved.widths.chat > 10 && layoutSaved.widths.files > 10, "Column widths were not saved")
+  await click("调整分栏布局")
+  await click("文件预览向左移")
+  await click("关闭布局设置")
+  await until(() => preview.getBoundingClientRect().left < tree.getBoundingClientRect().left, "Column ordering did not move the preview")
+  await click("调整分栏布局")
+  const togglePane = label => {
+    const row = elements(".column-layout-row").find(el => el.querySelector("label")?.textContent === label)
+    row.querySelector("input").click()
+  }
+  togglePane("对话")
+  await click("关闭布局设置")
+  await until(() => !doc().querySelector("main").getClientRects().length && tree.getClientRects().length, "Hiding the chat hid the file tree")
+  await click("调整分栏布局")
+  togglePane("文件树")
+  await click("关闭布局设置")
+  await until(() => !tree.getClientRects().length && preview.getClientRects().length, "Column visibility was coupled")
+  await click("调整分栏布局")
+  expect(elements(".column-layout-row").find(el => el.querySelector("label")?.textContent === "文件预览").querySelector("input").disabled,
+    "The last visible column could be hidden")
+  await click("恢复默认布局")
+  await click("关闭布局设置")
+  await until(() => tree.getClientRects().length && preview.getBoundingClientRect().left > tree.getBoundingClientRect().left &&
+    doc().querySelector("main").getClientRects().length, "Restoring the default layout failed")
   await click("关闭 hello.txt")
   expect(tree.getClientRects().length && !doc().querySelector("#workspace-preview"), "Closing preview hid the file tree")
   await createFile(path, saved)

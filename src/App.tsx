@@ -3,6 +3,7 @@ import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } f
 import { Icon, type IconName } from "./Icons"
 import { InputQueue } from "./InputQueue"
 import { SettingsPanel } from "./Panels"
+import { ColumnLayout, ChatColumn } from "./ColumnLayout"
 import { FilesPanel } from "./FilesPanel"
 import type { FileTabs } from "./file-tabs"
 import { useChat } from "./useChat"
@@ -406,7 +407,7 @@ export default function App() {
       </div>{sessionList(byProject.get(item.id) ?? [])}
     </div>
   }
-  return <div className="app-shell">
+  return <ColumnLayout enabled={wideFiles && !workspacePage}><div className="app-shell">
     {drawerOpen && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
     <aside id="workspace-navigation" className={"sidebar" + (drawerOpen ? " open" : "")} ref={drawer} aria-label="工作区导航"
       hidden={!narrowNavigation && desktopCollapsed} inert={!navigationVisible}
@@ -435,7 +436,7 @@ export default function App() {
           <span><strong>{project?.name ?? mount?.label ?? "独立对话"}</strong><small>{projectClosed ? "已归档" : project ? "项目工作区" : workspaceId?.startsWith("directory-") ? "本地文件夹" : workspaceId ? "浏览器存储" : "未关联工作区"}</small></span></div>
       </div>
     </aside>
-    <main className="main-pane" inert={drawerOpen}><header className="workspace-header">
+    <ChatColumn inert={drawerOpen}><header className="workspace-header">
       <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
         title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
         {workspacePage ? <strong>工作区管理</strong> : <><span className="workspace-label" title={project?.name}>{projectId ? project?.name ?? "项目不可用" : "独立对话"}</span>
@@ -525,7 +526,7 @@ export default function App() {
           available={Boolean(host && !projectClosed && (live || !loading) && !view.readError && !session?.unreadable)}
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
-    </div></div></>}</main>
+    </div></div></>}</ChatColumn>
     {panel === "settings" && host && settings && <SettingsPanel host={host} settings={settings} onClose={() => setPanel(null)}/>}
     {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject}
       onClose={() => setPanel(null)} onChange={async created => {
@@ -557,5 +558,5 @@ export default function App() {
       <div><header><h2 id="tools-title">可用工具</h2><button className="icon-button" aria-label="关闭工具列表" onClick={() => toolsDialog.current?.close()}><Icon name="x"/></button></header>
       <ToolCatalog tools={host.listTools(id)}/></div>
     </dialog>}
-  </div>
+  </div></ColumnLayout>
 }

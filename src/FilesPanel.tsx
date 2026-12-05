@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react"
 import type { Project, ProjectWorkspace, WorkspaceEntry } from "smith-agent-harness"
 import type { WebHost } from "./host"
 import type { WebWorkspace } from "./workspaces"
+import { useRevealColumn } from "./ColumnLayout"
 import { Drawer } from "./Panels"
 import { Icon, type IconName } from "./Icons"
 import { PopupMenu, SidebarRow, useContextMenu, type MenuPoint } from "./SidebarRow"
@@ -32,6 +33,7 @@ function confirmDiscard(items: FileTab[]) {
 }
 
 export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMount, tabCache, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+  const revealColumn = useRevealColumn()
   const tabs = useFileTabs(tabCache, workspace.id)
   const { tab } = tabs
   const [selection, select] = useState<WorkspaceEntry[]>([])
@@ -95,7 +97,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     })
   }
   function activate(path: string) {
-    tabs.activate(path); setFileHidden(false); select([{ path, kind: "file" }]); anchor.current = path
+    tabs.activate(path); setFileHidden(false); revealColumn("preview"); select([{ path, kind: "file" }]); anchor.current = path
   }
   function pick(entry: WorkspaceEntry, event: MouseEvent<HTMLButtonElement>) {
     if (busy) return
@@ -120,7 +122,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     } else if (tabs.items.some(t => t.path === entry.path)) activate(entry.path)
     else void run(async () => {
       const file = unwrap(await workspace.files.readText(entry.path, scope.current.signal))
-      tabs.open({ path: entry.path, ...file, savedText: file.text, editing: false }); setFileHidden(false)
+      tabs.open({ path: entry.path, ...file, savedText: file.text, editing: false }); setFileHidden(false); revealColumn("preview")
     })
   }
   function treeMenu(entry: WorkspaceEntry | undefined, point: MenuPoint) {
@@ -173,7 +175,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
         const result = unwrap(await workspace.files.writeText(dest, text, null, signal))
         if (op.tab && dest !== op.tab.path) tabs.close(new Set([op.tab.path]))
         tabs.open({ path: dest, revision: result.revision, savedText: text, text, editing: true })
-        select([{ kind: "file", path: dest }]); anchor.current = dest; setFileHidden(false)
+        select([{ kind: "file", path: dest }]); anchor.current = dest; setFileHidden(false); revealColumn("preview")
       }
       reveal(dest)
     } else {
