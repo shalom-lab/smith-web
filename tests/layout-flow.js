@@ -242,8 +242,14 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   await click("保存文件")
   await click("预览")
   await until(() => elements(".sw-file-editor .formatted")[0]?.textContent === "未保存", "Rename lost the draft")
-  await command("删除")
-  await until(() => !button("renamed.md"), "Deleted file remained in tree")
+  await click("编辑")
+  setValue(editor(), "discard on delete")
+  await fileAction("删除", "archive/renamed.md")
+  await click("确认删除")
+  await until(() => elements('dialog.sw-modal [aria-label="未保存的文件"]')[0]?.textContent.includes("archive/renamed.md"),
+    "Deleting a dirty file did not warn about its unsaved text")
+  await click("确认放弃")
+  await until(() => !button("renamed.md") && !elements("form.sw-file-operation").length, "Confirmed deletion did not finish removing the dirty file")
   await createFile("docs/page.html", "<h1>静态预览</h1><script>window.parent.postMessage('unsafe','*')</script>")
   await click("预览")
   await until(() => {
@@ -264,21 +270,52 @@ export async function verifyFiles({ createFile, fileAction, frame, doc, elements
   setValue(await until(editor, "Plain text editor did not open"), "keep this draft")
   await click("page.html")
   expect(elements('[role="tab"]').length === 2 && elements('iframe[title="HTML 预览"]').length, "Switching lost tabs or preview mode")
-  const confirm = hostWindow.confirm
-  let prompts = 0
-  hostWindow.confirm = message => { prompts++; expect(message.includes("hello.txt"), "Discard dialog omitted dirty path"); return false }
-  try {
-    await fileAction("关闭全部标签页", "docs/page.html", true)
-    expect(prompts === 1 && elements('[role="tab"]').length === 2, "Cancelling bulk close discarded tabs")
-    await fileAction("关闭其他标签页", "hello.txt", true)
-    expect(editor()?.value === "keep this draft" && elements('[role="tab"]').length === 1, "Close others used the active tab instead of its target")
-    await click("page.html")
-    await fileAction("关闭右侧标签页", "hello.txt", true)
-    expect(elements('[role="tab"]').length === 1 && editor()?.value === "keep this draft", "Close right lost the first tab")
-    hostWindow.confirm = () => true
-    await fileAction("关闭全部标签页", "hello.txt", true)
-    await until(() => !doc().querySelector("#workspace-preview") && button("hello.txt"), "Closing all tabs affected the tree")
-  } finally { hostWindow.confirm = confirm }
+  const discardDialog = () => elements('dialog.sw-modal').find(el => el.querySelector('[aria-label="未保存的文件"]'))
+  const discardAction = async label => {
+    const control = await until(() => [...(discardDialog()?.querySelectorAll("button") ?? [])].find(el => el.textContent === label),
+      "Missing discard action: " + label)
+    control.click()
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
+  await fileAction("关闭全部标签页", "docs/page.html", true)
+  const warning = await until(discardDialog, "Missing in-app discard confirmation")
+  expect(warning.textContent.includes("hello.txt"), "Discard confirmation omitted the dirty file")
+  await until(() => warning.open && warning.contains(doc().activeElement) && doc().activeElement?.textContent === "取消",
+    "Discard confirmation did not focus the safe action")
+  await discardAction("取消")
+  expect(!discardDialog() && elements('[role="tab"]').length === 2, "Cancelling bulk close discarded tabs")
+  await click("关闭 hello.txt")
+  const singleWarning = await until(discardDialog, "Dirty tab closed without confirmation")
+  singleWarning.dispatchEvent(new hostWindow.Event("cancel", { cancelable: true }))
+  await until(() => !discardDialog(), "Escape did not dismiss the discard confirmation")
+  await click("hello.txt")
+  expect(editor()?.value === "keep this draft", "Cancelling lost a dirty tab's contents")
+  await click("放弃修改")
+  await until(discardDialog, "Reverting did not request confirmation")
+  await discardAction("取消")
+  expect(editor()?.value === "keep this draft", "Cancelling revert discarded the draft")
+  await click("放弃修改")
+  await until(discardDialog, "Missing revert confirmation")
+  await discardAction("确认放弃")
+  await until(() => editor()?.value === "Hello from Smith" && !button("保存文件"), "Confirmed revert did not reload the saved text")
+  setValue(editor(), "keep this draft")
+  await fileAction("删除", "hello.txt")
+  await click("确认删除")
+  await until(discardDialog, "Deleting a dirty file skipped confirmation")
+  await discardAction("取消")
+  expect(button("hello.txt") && editor()?.value === "keep this draft", "Cancelling deletion removed the file or draft")
+  await click("取消操作")
+  await click("page.html")
+  await fileAction("关闭其他标签页", "hello.txt", true)
+  expect(!discardDialog() && editor()?.value === "keep this draft" && elements('[role="tab"]').length === 1,
+    "Closing clean tabs prompted unnecessarily or used the active tab instead of the target")
+  await click("page.html")
+  await fileAction("关闭右侧标签页", "hello.txt", true)
+  expect(!discardDialog() && elements('[role="tab"]').length === 1 && editor()?.value === "keep this draft", "Close right lost the first tab")
+  await fileAction("关闭全部标签页", "hello.txt", true)
+  await until(discardDialog, "Bulk close skipped dirty confirmation")
+  await discardAction("确认放弃")
+  await until(() => !doc().querySelector("#workspace-preview") && button("hello.txt") && !discardDialog(), "Confirmed close left tabs behind or affected the tree")
 
   const picker = doc().querySelector('input[aria-label="选择上传文件"]')
   picker.click = () => {}

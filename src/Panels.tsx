@@ -16,6 +16,8 @@ export function Drawer({ title, icon, onClose, children, docked = false, open = 
     const dialog = ref.current
     if (!dialog || !open) return
     dialog.showModal()
+    // 隐藏的 dialog 无法接收焦点，打开后再聚焦指定控件。
+    dialog.querySelector<HTMLElement>("[data-dialog-focus]")?.focus()
     return () => dialog.close()
   }, [docked, open])
   const header = <header className="sw-panel-header"><span className="sw-panel-icon"><Icon name={icon} size={20}/></span>

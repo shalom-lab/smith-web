@@ -27,11 +27,6 @@ function topEntries(rows: WorkspaceEntry[]) {
     return true
   })
 }
-function confirmDiscard(items: FileTab[]) {
-  const paths = items.filter(dirty).map(t => t.path)
-  return !paths.length || window.confirm("放弃以下文件的未保存修改？\n" + paths.join("\n"))
-}
-
 export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMount, tabCache, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const revealColumn = useRevealColumn()
   const tabs = useFileTabs(tabCache, workspace.id)
@@ -44,6 +39,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
   const refresh = () => setTreeVersion(v => v + 1)
   const [menu, setMenu] = useState<Menu>()
   const [operation, setOperation] = useState<Operation>()
+  const [discard, setDiscard] = useState<{ paths: string[]; proceed(): void }>()
   const [target, setTarget] = useState("")
   const [fileHidden, setFileHidden] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -142,10 +138,15 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       return unwrap(await workspace.files.readText(path, signal)).text
     })) setError("预览窗口被拦截，请允许此站点打开弹窗后重试。")
   }
+  function confirmDiscard(items: FileTab[], proceed: () => void) {
+    const paths = items.filter(dirty).map(t => t.path)
+    if (paths.length) setDiscard({ paths, proceed })
+    else proceed()
+  }
   function closeTabs(paths: string[]) {
     if (working.current) return
     const closing = new Set(paths)
-    if (confirmDiscard(tabs.items.filter(t => closing.has(t.path)))) tabs.close(closing)
+    confirmDiscard(tabs.items.filter(t => closing.has(t.path)), () => tabs.close(closing))
   }
   async function begin(kind: Operation["kind"], rows: WorkspaceEntry[], parent: string, sourceTab?: FileTab) {
     const source = rows[0]?.path ?? ""
@@ -162,6 +163,12 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     setOperation({ kind, rows: topEntries(rows), parent, batch: rows.length > 1, tab: sourceTab }); setTarget(value)
     if ((kind === "file" || kind === "mkdir") && parent) setExpanded(prev => new Set([...prev, parent]))
     if (kind === "saveAs") setFileHidden(true)
+  }
+  function submitOperation(op: Operation) {
+    if (working.current) return
+    const proceed = () => void run(() => perform(op))
+    if (op.kind === "delete") confirmDiscard(tabs.items.filter(t => op.rows.some(r => inside(t.path, r.path))), proceed)
+    else proceed()
   }
   async function perform(op: Operation) {
     if (readonly) return
@@ -182,7 +189,6 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     } else {
       if (op.kind === "rename" && target === basename(op.rows[0].path)) { setOperation(undefined); return }
       if (op.kind === "rename" && (!target || target.includes("/"))) throw new Error("请输入单个名称")
-      if (op.kind === "delete" && !confirmDiscard(tabs.items.filter(t => op.rows.some(r => inside(t.path, r.path))))) return
       const pending = [...op.rows]
       const batch = op.batch
       const completed: WorkspaceEntry[] = []
@@ -284,13 +290,13 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     kind={entryOperation.kind === "mkdir" ? "directory" : entryOperation.rows[0]?.kind ?? "file"}
     rename={entryOperation.kind === "rename"} value={target} busy={busy} error={error}
     change={name => { setTarget(name); setError("") }}
-    cancel={() => { setOperation(undefined); setError("") }} save={() => void run(() => perform(entryOperation))}/>
+    cancel={() => { setOperation(undefined); setError("") }} save={() => submitOperation(entryOperation)}/>
     : operation && <form className="sw-confirm sw-file-operation" aria-label={operationTitle}
       onKeyDown={e => {
         if (e.key === "Escape" && !busy) { e.preventDefault(); e.stopPropagation(); setOperation(undefined); setError("") }
         if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault()
       }}
-      onSubmit={e => { e.preventDefault(); void run(() => perform(operation)) }}>
+      onSubmit={e => { e.preventDefault(); submitOperation(operation) }}>
       <div className="sw-operation-heading"><Icon name={operation.kind === "delete" ? "trash" : operation.kind === "copy" ? "copy" : "move"} size={16}/>
         <strong>{operationTitle}{operation.rows.length > 1 ? " " + operation.rows.length + " 项" : ""}</strong>
         <button type="button" className="sw-tree-tool" aria-label="取消操作" title="取消（Esc）" disabled={busy}
@@ -347,11 +353,11 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
           {dirty(t) && !readonly && <div className="sw-renderer-actions">
             <button type="submit" aria-label="保存文件" title="保存文件" disabled={busy || Boolean(t.conflict)}><Icon name="check" size={16}/></button>
             <button type="button" aria-label="放弃修改" title="放弃修改" disabled={busy} onClick={() => {
-              if (confirmDiscard([t])) void run(async () => {
+              confirmDiscard([t], () => void run(async () => {
                 const result = await workspace.files.readText(t.path, scope.current.signal)
                 if (!result.ok && result.code === 404) { tabs.close(new Set([t.path])); return }
                 const latest = unwrap(result); tabs.open({ ...t, ...latest, savedText: latest.text, conflict: undefined })
-              })
+              }))
             }}><Icon name="x" size={16}/></button>
             <button type="button" aria-label="下载草稿" title="下载草稿" onClick={() => downloadBlob(new Blob([t.text]), basename(t.path))}><Icon name="download" size={16}/></button>
           </div>}
@@ -393,5 +399,15 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
       {selecting && menuButton("完成多选", () => setSelecting(false))}
       {readonly && !listed.length && <small>此目录只读</small>}
     </>}
-  </PopupMenu>}</>
+  </PopupMenu>}
+  {discard && <Drawer title="放弃未保存修改？" icon="file" placement="center" closeLabel="取消放弃修改" onClose={() => setDiscard(undefined)}>
+    <div className="sw-panel-body sw-discard-confirm">
+      <p>以下文件有未保存的修改，放弃后无法恢复。</p>
+      <ul aria-label="未保存的文件">{discard.paths.map(path => <li key={path} title={path}>{path}</li>)}</ul>
+      <div className="sw-dialog-actions">
+        <button type="button" className="sw-secondary" data-dialog-focus onClick={() => setDiscard(undefined)}>取消</button>
+        <button type="button" className="sw-danger" onClick={() => { setDiscard(undefined); discard.proceed() }}>确认放弃</button>
+      </div>
+    </div>
+  </Drawer>}</>
 }
