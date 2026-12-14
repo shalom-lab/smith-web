@@ -78,7 +78,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
       const unused = !refs.projects.length && !refs.sessions.length
       const matches = [item.name, item.id, ...refs.projects.map(r => r.project.name), ...refs.sessions.map(r => r.session.title)]
         .some(value => value.toLocaleLowerCase().includes(text))
-      return matches && (filter === "all" || filter === "unused" && unused || filter === item.kind)
+      return matches && (filter === "all" || filter === "unused" && unused || filter === "linked" && !unused)
     }) ?? []
   }, [rows, query, filter, usage])
   const row = filtered.find(item => item.id === id) ?? filtered[0]
@@ -89,7 +89,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
   const linkedProjects = new Set(links.projects.map(r => r.project.id))
   const linkedSessions = new Set(links.sessions.map(r => r.session.id))
   const projectChoices = projects.filter(p => !p.archived && !linkedProjects.has(p.id))
-  const sessionChoices = sessions.filter(s => !s.unreadable && (!s.projectId || activeProjects.has(s.projectId)) && !linkedSessions.has(s.id))
+  const sessionChoices = sessions.filter(s => !s.archived && !s.unreadable && (!s.projectId || activeProjects.has(s.projectId)) && !linkedSessions.has(s.id))
   function select(next?: string) { setId(next); setAction(undefined); setError(""); setTarget("") }
   function reveal(next: string) { setQuery(""); setFilter("all"); select(next) }
   async function run(work: () => Promise<void>) {
@@ -125,7 +125,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
       {loadError && <p role="alert" className="wd-error">{loadError}<button type="button" onClick={() => retry(v => v + 1)}>重试</button></p>}
       <div className="wd-search"><input type="search" aria-label="搜索工作区" placeholder="搜索名称、项目或对话" value={query} onChange={e => { setQuery(e.target.value); setAction(undefined) }}/>
         <select aria-label="筛选工作区" value={filter} onChange={e => { setFilter(e.target.value); setAction(undefined) }}>
-          <option value="all">全部工作区</option><option value="unused">未关联</option><option value="opfs">浏览器</option><option value="directory">本地目录</option>
+          <option value="all">全部工作区</option><option value="linked">已关联</option><option value="unused">未关联</option>
         </select></div>
       <div className="wd-layout">
         <nav className="wd-catalog" aria-label="工作区列表">
@@ -176,7 +176,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
               const primary = mount.id === project.defaultMountId
               return <li key={project.id}><Icon name="folder" size={16}/><div className="wd-reference-content">
                 <button className="wd-link" onClick={() => openProject(project.id)} title={project.name}>{project.name}</button>
-                <small>{project.archived ? "已归档 · 已停用" : modeName(mount)} · {primary ? "默认目录" : "关联目录"}</small></div>
+                <small>{project.archived ? "已归档 · 已停用" : mount.builtIn === "disabled" ? "已停用" : modeName(mount)} · {primary ? "默认目录" : "关联目录"}</small></div>
                 <button className="wd-unlink" onClick={() => void run(async () => { unwrap(await host.projects.detach(project.id, mount.id)) })}>解除关联</button>
               </li>
             })}</ul>
@@ -184,7 +184,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
           <section className="wd-references"><h3>关联对话 <small>{links.sessions.length}</small></h3>
             {!links.sessions.length && <p className="wd-empty">暂无对话关联</p>}
             <ul>{links.sessions.map(({ session, inherited, direct }) => {
-              const inactive = session.projectId && !activeProjects.has(session.projectId)
+              const inactive = session.archived || (inherited?.mount ?? direct)?.builtIn === "disabled" || session.projectId && !activeProjects.has(session.projectId)
               return <li key={session.id}><Icon name="chat" size={16}/><div className="wd-reference-content">
                 <button className="wd-link" title={session.title} onClick={() => openSession(session.id)}>{session.title}</button>
                 <small title={inherited?.project.name}>{inherited ? "继承自 " + inherited.project.name : "直接关联"}{inherited && direct ? " · 直接权限被覆盖" : ""} · {inactive ? "已停用" : modeName((inherited?.mount ?? direct)!)}</small></div>

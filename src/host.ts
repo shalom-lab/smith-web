@@ -3,7 +3,7 @@ import {
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
-  type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
+  type SessionMeta, type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { AgentSettings, type WebHostOptions } from "./agent-settings"
 import { demoAdapter } from "./demo-adapter"
@@ -173,24 +173,27 @@ export async function openWebHost(options: WebHostOptions = {}) {
       openWorkspace: (id: string) => workspaces.open(id),
       listProjects: () => projects.list(true),
       async createProject(name: string, primary?: WebWorkspace, createDirectory = false) {
-        let createdWorkspaceId: string | undefined
-        if (!primary && createDirectory) {
-          if (!name.trim()) return projects.create(name)
-          const opened = await workspaces.create(name.trim() + "文件")
-          if (!opened.ok) return opened
-          primary = opened.data
-          createdWorkspaceId = primary.id
-        }
-        if (!primary) return projects.create(name)
-        const result = await workspaces.withConnected(primary.id, ws =>
-          projects.create(name, { workspaceId: ws.id, label: ws.name })).catch(error =>
-            failure(error instanceof Error ? error.message : String(error)))
-        if (!result.ok && createdWorkspaceId) {
-          const cleanup = await workspaces.records.delete(createdWorkspaceId).catch(error =>
-            failure(error instanceof Error ? error.message : String(error)))
-          if (!cleanup.ok) return failure(result.msg + "。待清理工作区 " + createdWorkspaceId + "：" + cleanup.msg, result.code)
-        }
-        return result
+        if (primary) return workspaces.withConnected(primary.id, ws =>
+          projects.create(name, { workspaceId: ws.id, label: ws.name }))
+        if (!createDirectory || !name.trim()) return projects.create(name)
+        return workspaces.records.createLinked(() => workspaces.create(name.trim() + "文件"), ws =>
+          workspaces.withConnected(ws.id, () => projects.create(name, { workspaceId: ws.id, label: ws.name, builtIn: "enabled" })))
+      },
+      addProjectWorkspace(project: Project) {
+        return workspaces.records.createLinked(() => workspaces.create(project.name + "文件"), ws =>
+          workspaces.withConnected(ws.id, () => projects.attach(project.id,
+            { workspaceId: ws.id, label: ws.name, mode: "read-write", builtIn: "enabled" })))
+      },
+      addChatWorkspace(sessionId: string | null, title?: string, projectId?: string, existingId?: string, mode: ProjectWorkspaceMode = "read-only") {
+        const attach = (workspaceId: string) => workspaces.withConnected<SessionMeta | null>(workspaceId, async ws => {
+          const mount = { workspaceId, label: ws.name, mode: existingId ? mode : "read-write" as const,
+            ...(!existingId && { builtIn: "enabled" as const }) }
+          if (!sessionId) return chats.create({ projectId, systemPrompt: prompt, workspaces: [mount] })
+          const result = await chats.workspaces.attach(sessionId, mount)
+          return result.ok ? success(null) : result
+        })
+        return existingId ? attach(existingId) : workspaces.records.createLinked(
+          () => workspaces.create(title ? title + "文件" : "浏览器工作区"), ws => attach(ws.id))
       },
       attachWorkspace(projectId: string, workspace: WebWorkspace, mode: ProjectWorkspaceMode) {
         return workspaces.withConnected(workspace.id, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))

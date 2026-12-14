@@ -14,7 +14,7 @@ import { basename, dirty, inside, join, parentOf, reconcile, useFileTabs, type F
 import { unwrap } from "./useChat"
 
 interface FilesProps {
-  host: WebHost; workspace: WebWorkspace; project?: Project; mount?: ProjectWorkspace; mounts: ProjectWorkspace[]
+  host: WebHost; workspace: WebWorkspace; project?: Project; defaultId?: string | null; mount?: ProjectWorkspace; mounts: ProjectWorkspace[]
   tabCache: Map<string, FileTabs>; open: boolean; docked: boolean; switching: boolean
   onClose(): void; onSelectMount(id: string): void; onBrowserWorkspace(): void; onOpenDirectory(): Promise<void>
 }
@@ -27,7 +27,7 @@ function topEntries(rows: WorkspaceEntry[]) {
     return true
   })
 }
-export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMount, tabCache, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
+export function FilesPanel({ host, workspace, project, defaultId, mounts, mount, onSelectMount, tabCache, onClose, docked, open, switching, onOpenDirectory, onBrowserWorkspace }: FilesProps) {
   const revealColumn = useRevealColumn()
   const filesVisible = useColumnVisible("files")
   const tabs = useFileTabs(tabCache, workspace.id)
@@ -266,7 +266,7 @@ export function FilesPanel({ host, workspace, project, mounts, mount, onSelectMo
     {(project || mounts.length > 1) && mount ? <select aria-label="项目目录" title={mount.label + " · " + (mount.mode === "read-only" ? "只读" : "可读写") + " · " + location} value={mount.id} disabled={busy || switching}
       onChange={event => onSelectMount(event.target.value)}>{mounts.map(item => <option key={item.id} value={item.id}>
         {item.label}{mounts.some(other => other.id !== item.id && other.label === item.label) ? " · " + item.id.slice(-8) : ""}
-        {project && item.id === project.defaultMountId ? " · 默认目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
+        {item.id === defaultId ? " · 默认目录" : ""} · {item.mode === "read-only" ? "只读" : "可读写"}
       </option>)}</select> : <span title={workspace.name + " · " + location}>{workspace.name}</span>}
     {!project && host.canPickWorkspace && <button type="button" disabled={busy || switching} aria-label="打开本地文件夹"
       title="打开本地文件夹并新建对话" onClick={() => void run(onOpenDirectory)}><Icon name="folder" size={14}/></button>}

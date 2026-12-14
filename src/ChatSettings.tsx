@@ -44,11 +44,13 @@ export function ChatSettings({ host, session, active, current, point, projects, 
   }, [])
   const menu = Boolean(point && !renaming && !moving && !confirm)
   usePopupPosition(dialog, point)
-  async function submit(action: "rename" | "clear" | "delete" | "move") {
+  async function submit(action: "archive" | "rename" | "clear" | "delete" | "move") {
     if (busy || ((action === "clear" || action === "delete") && !idle)) return
     setBusy(true)
     try {
-      if (action === "delete") {
+      if (action === "archive") {
+        unwrap(await (session.archived ? host.chats.restore(session.id) : host.chats.archive(session.id)))
+      } else if (action === "delete") {
         unwrap(await host.chats.delete(session.id))
       } else if (action === "move") {
         unwrap(await host.chats.setProject(session.id, target || null))
@@ -86,6 +88,7 @@ export function ChatSettings({ host, session, active, current, point, projects, 
         try { await navigator.clipboard.writeText(session.id); onClose() }
         catch { setError("浏览器未允许复制会话 ID。") }
       }}><Icon name="copy" size={15}/>复制会话 ID</button>
+      <button disabled={!idle || busy} onClick={() => void submit("archive")}><Icon name="folder" size={15}/>{session.archived ? "恢复对话" : "归档对话"}</button>
       <hr/>
       <button disabled={!idle || !state?.hasMessages} onClick={() => setConfirm("clear")}><Icon name="list" size={15}/>清空历史</button>
       <button className="chat-delete-item" disabled={!idle} onClick={() => setConfirm("delete")}><Icon name="trash" size={15}/>删除对话</button>
@@ -104,7 +107,7 @@ export function ChatSettings({ host, session, active, current, point, projects, 
           <button className="danger" disabled={busy || !idle} onClick={() => void submit(confirm)}>{confirm === "delete" ? "确认删除" : "确认清空"}</button></div></>
         : <form onSubmit={e => { e.preventDefault(); void submit("rename") }}>
           <label>对话名称<input autoFocus required value={title} onChange={e => setTitle(e.target.value)}/></label>
-          <div className="actions">{point ? <button type="button" className="secondary" onClick={() => setRenaming(false)}>返回</button> : <><button type="button" className="secondary" disabled={busy} onClick={() => setMoving(true)}>移动到项目</button><button type="button" className="text-action remove-chat" disabled={busy || !idle}
+          <div className="actions">{point ? <button type="button" className="secondary" onClick={() => setRenaming(false)}>返回</button> : <><button type="button" className="secondary" disabled={busy} onClick={() => setMoving(true)}>移动到项目</button><button type="button" className="secondary" disabled={!idle || busy} onClick={() => void submit("archive")}>{session.archived ? "恢复对话" : "归档对话"}</button><button type="button" className="text-action remove-chat" disabled={busy || !idle}
             title={idle ? undefined : "完成或停止此轮后可以删除对话"} onClick={() => setConfirm("delete")}>删除对话</button>
             <button type="button" className="secondary" disabled={busy || !idle || !state?.hasMessages} onClick={() => setConfirm("clear")}>清空历史</button></>}
             <button className="primary" type="submit" disabled={busy || !title.trim()}>保存名称</button></div></form>}

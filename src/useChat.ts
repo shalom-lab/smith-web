@@ -224,8 +224,8 @@ export function useChat() {
       if (event.type === "model_start" && selected.current === event.sessionId && agents.current.has(event.sessionId))
         void loadView(host, event.sessionId)
       if (["session_created", "session_renamed", "session_deleted", "session_cleared", "session_saved",
-        "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
-      if (["session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) {
+        "session_archive_changed", "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
+      if (["session_archive_changed", "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) {
         void refreshDirectory(host).catch(err => setError(errorText(err)))
         return
       }
@@ -269,20 +269,21 @@ export function useChat() {
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
-  async function addBrowserWorkspace() {
+  async function addBrowserWorkspace(existingId?: string, mode?: "read-write" | "read-only") {
     if (!host || creatingRef.current || selected.current !== id) return
     creatingRef.current = true
     setCreating(true)
     try {
-      const title = sessions.find(s => s.id === id)?.title
-      const ws = unwrap(await host.createWorkspace(title ? title + "文件" : "浏览器工作区"))
-      if (id) {
-        unwrap(await host.linkWorkspace(ws.id, "session", id, "read-write"))
-        await refreshDirectory(host)
-        return id
+      const session = sessions.find(s => s.id === id)
+      const builtIn = session?.workspaces.find(m => m.builtIn)
+      if (!existingId && id && builtIn) {
+        unwrap(await host.chats.workspaces.update(id, builtIn.id, { enabled: true }))
+      } else {
+        const created = unwrap(await host.addChatWorkspace(id, session?.title, draftProject, existingId, mode))
+        if (created) return selectCreated(host, created, null)
       }
-      const created = unwrap(await host.createChat(undefined, ws.id, draftProject))
-      return selectCreated(host, created, null)
+      await refreshDirectory(host)
+      return id
     } finally { creatingRef.current = false; setCreating(false) }
   }
 

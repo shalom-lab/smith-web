@@ -40,6 +40,7 @@ function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspa
 
 export function ProjectPanel({ host, project, onChange, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
+  const builtIn = project?.workspaces.find(m => m.builtIn)
   const [primary, setPrimary] = useState("none")
   const [mode, setMode] = useState<ProjectWorkspace["mode"]>("read-only")
   const [busy, setBusy] = useState(false)
@@ -74,7 +75,7 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
           onChange={event => setName(event.target.value)}/></label>
         {!project && <label className="sw-field">初始工作区<select value={primary} onChange={event => setPrimary(event.target.value)}>
           <option value="none">暂不关联目录</option>
-          <option value="opfs">浏览器私有目录</option>
+          <option value="opfs">开启自带工作区</option>
           {host.canPickWorkspace && <option value="directory">本地文件夹</option>}
         </select></label>}
         {project ? name.trim() !== project.name && <button type="submit" className="sw-primary" disabled={!name.trim()}>保存项目名称</button>
@@ -85,12 +86,17 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
       </form>
       {project && <>
         <section className="project-roots"><h3>项目目录</h3>
+          {!project.archived && <label className="workspace-switch"><span>项目自带工作区<small>保存在此浏览器，项目内的对话共享</small></span>
+            <input type="checkbox" role="switch" aria-label="项目自带工作区" checked={builtIn?.builtIn === "enabled"}
+              onChange={() => void apply(async () => unwrap(await (builtIn
+                ? host.projects.updateMount(project.id, builtIn.id, { enabled: builtIn.builtIn !== "enabled" })
+                : host.addProjectWorkspace(project))))}/></label>}
           {project.archived ? <p>项目已归档。可解除目录关联或恢复项目。</p> : <label className="sw-field">默认工作区
             <select aria-label="默认工作区" value={project.defaultMountId ?? ""} onChange={e => void apply(async () => unwrap(await host.projects.setDefaultMount(project.id, e.target.value || null)))}>
-              <option value="">不设默认目录</option>{project.workspaces.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+              <option value="">不设默认目录</option>{project.workspaces.filter(m => m.builtIn !== "disabled").map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select></label>}
           {!project.workspaces.length && <p>暂未关联工作区。</p>}
-          {project.workspaces.map(mount => project.archived ? <div key={mount.id} className="project-root"><strong>{mount.label}</strong><button className="sw-secondary" onClick={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}>解除目录关联</button></div> : <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
+          {project.workspaces.filter(m => m.builtIn !== "disabled").map(mount => project.archived ? <div key={mount.id} className="project-root"><strong>{mount.label}</strong><button className="sw-secondary" onClick={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}>解除目录关联</button></div> : <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
             primary={mount.id === project.defaultMountId}
             save={(label, access) => void apply(async () => unwrap(await host.projects.updateMount(project.id, mount.id,
               { ...(label !== mount.label && { label }), ...(access !== mount.mode && { mode: access }) })))}
