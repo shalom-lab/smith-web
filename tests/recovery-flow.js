@@ -1,5 +1,5 @@
 // This test seeds an interrupted checkpoint in the disposable browser's empty fixture chat.
-// Both operations had been dispatched. Only the note driver can verify a durable receipt.
+// Both operations had been dispatched. Only the note has a receipt. The legacy file operation has no mount snapshot.
 async function seedCheckpoint(id) {
   const database = await new Promise((resolve, reject) => {
     const open = indexedDB.open("smith-web")

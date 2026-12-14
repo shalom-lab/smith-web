@@ -1,5 +1,5 @@
 import {
-  BrowserOwnership, SessionManager, DiagnosticLogger, EventBus, IndexedDBStorage,
+  BrowserOwnership, FileWriteReceipts, SessionManager, DiagnosticLogger, EventBus, IndexedDBStorage,
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
@@ -76,15 +76,30 @@ export async function openWebHost() {
     return project ? failure("工作区仍被项目「" + project.name + "」使用", 409) : success(undefined)
   })
   const runtimes = new Map<string, Smith>()
+  const detachSessionCleanup = events.subscribe(event => {
+    if (event.type !== "session_deleted") return
+    runtimes.get(event.sessionId)?.close()
+    runtimes.delete(event.sessionId)
+  })
   const logs = new StoredLogs(store, owner)
   const detachLogger = attachLogger(events, new DiagnosticLogger(logs))
+  function closeHost() {
+    detachSessionCleanup()
+    detachLogger()
+    workspaces.close()
+    models.close()
+    for (const instance of runtimes.values()) instance.close()
+    runtimes.clear()
+    store.close()
+  }
   try {
     unwrap(await models.initialize())
     const sessions = new StoredSessions(store, events, owner)
     const notes = new SessionNotes(store, owner, events)
     const plans = new PlanStore(store, owner)
     const presets = new PromptManager(store, owner, events, "user")
-    const chats = new SessionManager(directory, sessions, undefined, [plans, notes], events, projects)
+    const receipts = new FileWriteReceipts(store)
+    const chats = new SessionManager(directory, sessions, undefined, [plans, notes, receipts], events, projects)
     const common: SmithOptions = {
       events, sessions,
       currentModel: () => {
@@ -114,7 +129,7 @@ export async function openWebHost() {
       const smith = new Smith(common)
       const { registry } = smith
       unwrap(registerSessionFileTools(registry, chats.workspaces, sessionId, id => workspaces.filesFor(id),
-        { approvalScope: JSON.stringify([databaseName, "session", sessionId]) }))
+        { receipts, approvalScope: JSON.stringify([databaseName, "session", sessionId]) }))
       unwrap(registerHistoryTools(registry, new SessionHistoryReader(sessions)))
       unwrap(registerNoteTools(registry, notes, { approvalScope: JSON.stringify([databaseName, "session-notes"]) }))
       unwrap(registerPlanTool(registry, plans))
@@ -208,10 +223,10 @@ export async function openWebHost() {
         if (id === null) localStorage.removeItem(selectedKey)
         else localStorage.setItem(selectedKey, id)
       },
-      close() { detachLogger(); workspaces.close(); models.close(); for (const instance of runtimes.values()) instance.close(); store.close() }
+      close: closeHost
     }
   } catch (error) {
-    detachLogger(); workspaces.close(); models.close(); for (const instance of runtimes.values()) instance.close(); store.close()
+    closeHost()
     throw error
   }
 }

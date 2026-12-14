@@ -39,6 +39,7 @@ export const History = memo(function History({ messages }: { messages: StoredMes
   const results = new Map(messages.filter(msg => msg.role === "tool").map(msg => [msg.callId, msg.result]))
   return <>{messages.map(msg => {
     if (msg.role !== "assistant" && msg.role !== "user") return null
+    if (msg.role === "user" && msg.retry) return <p key={msg.id} role="status">{msg.content}</p>
     return <div key={msg.id}>{msg.content && <TextMessage user={msg.role === "user"} text={msg.content}/>}
       {msg.role === "assistant" && msg.stopReason === "length" && <PartialReply text={msg.content}/>}
       {msg.role === "assistant" && msg.calls?.map(call => <ToolRecord key={call.id} call={call} result={results.get(call.id)}/>)}

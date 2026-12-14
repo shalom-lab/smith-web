@@ -271,7 +271,7 @@ export function useChat() {
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
-  async function perform(action: ((agent: AgentRuntime) => Promise<Result<Outcome>>) | null, text = "", expectedModel?: InputRoute,
+  async function perform(action: ((agent: AgentRuntime) => Promise<Result<Outcome> | Result<void>>) | null, text = "", expectedModel?: InputRoute,
     onTarget?: (target: string) => void) {
     if (!host || creatingRef.current || id !== selected.current) return { accepted: false, target: id }
     let target: string | undefined
@@ -305,7 +305,9 @@ export function useChat() {
           row.role === "user" && row.content === text && !previousIds.has(row.id)))
       }
       if (!result.ok) throw new Error(result.msg)
-      if (!action) unwrap(await agent.inputQueue.drain())
+      if (!result.data || result.data.status === "done" || result.data.status === "truncated") {
+        unwrap(await agent.inputQueue.drain())
+      }
     } catch (err) {
       if (!target || selected.current === target) setError(errorText(err))
     } finally {
@@ -333,8 +335,8 @@ export function useChat() {
     if (!host || !id) return
     try {
       const running = agents.current.get(id)
-      unwrap(await (running ?? host.open(id)).stop())
-      if (!running) await loadView(host, id)
+      if (running) unwrap(await running.stop())
+      else await perform(agent => agent.stop())
     } catch (err) { setError(errorText(err)) }
   }
 
