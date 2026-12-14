@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import type { ContextUsage, ContextUsageSnapshot, InputRoute } from "smith-agent-harness"
+import type { AgentMode, ContextUsage, ContextUsageSnapshot, InputRoute } from "smith-agent-harness"
 import type { WebHost } from "./host"
 import { Icon } from "./Icons"
 import "./ContextMeter.css"
@@ -17,6 +17,8 @@ const percent = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 })
 const percentage = (value: number) => value > 0 && value < 0.05 ? "<0.1%" : percent.format(value) + "%"
 
 interface Props {
+  mode: AgentMode
+  lastMode?: AgentMode
   host: WebHost | null
   sessionId: string | null
   workspaceId?: string
@@ -31,7 +33,7 @@ interface Props {
   historyTail?: string
 }
 
-export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, model, modelLabel, textOnly, snapshot, available, busy, historyTail }: Props) {
+export function ContextMeter({ host, mode, lastMode, sessionId, workspaceId, projectId, draft, model, modelLabel, textOnly, snapshot, available, busy, historyTail }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
@@ -40,9 +42,9 @@ export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, m
   const { providerId, modelName, routeKey } = model
   const modelChanged = snapshot && ((snapshot.providerId !== undefined && snapshot.providerId !== providerId)
     || (snapshot.modelName !== undefined && snapshot.modelName !== modelName))
-  const wantsPreview = available && !busy && (!snapshot || !!input || modelChanged)
-  const scope = useMemo(() => ({ sessionId, location: { workspaceId, projectId }, model: { providerId, modelName, routeKey }, textOnly, historyTail }),
-    [sessionId, workspaceId, projectId, providerId, modelName, routeKey, textOnly, historyTail])
+  const wantsPreview = available && !busy && (!snapshot || !!input || modelChanged || mode !== (lastMode ?? "execute"))
+  const scope = useMemo(() => ({ sessionId, mode, location: { workspaceId, projectId }, model: { providerId, modelName, routeKey }, textOnly, historyTail }),
+    [sessionId, mode, workspaceId, projectId, providerId, modelName, routeKey, textOnly, historyTail])
   const request = useMemo(() => wantsPreview && host ? { host, scope, input } : null, [wantsPreview, host, scope, input])
   const [preview, setPreview] = useState<{ request: NonNullable<typeof request>; usage?: ContextUsage; error?: string }>()
   useEffect(() => {
@@ -50,7 +52,7 @@ export function ContextMeter({ host, sessionId, workspaceId, projectId, draft, m
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
-        const result = await request.host.previewContextUsage(request.scope.sessionId, request.input, request.scope.model, controller.signal)
+        const result = await request.host.previewContextUsage(request.scope.sessionId, request.input, request.scope.model, controller.signal, request.scope.mode)
         if (!controller.signal.aborted) setPreview(result.ok ? { request, usage: result.data } : { request, error: result.msg })
       } catch (error) {
         if (!controller.signal.aborted) setPreview({ request, error: error instanceof Error ? error.message : String(error) })

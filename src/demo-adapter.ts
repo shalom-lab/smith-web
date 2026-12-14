@@ -30,6 +30,7 @@ function findCall(messages: ModelRequest["messages"], id: string) {
 export const demoAdapter: LLMAdapter = {
   async generate({ messages, tools }, signal) {
     signal.throwIfAborted()
+    const planning = messages.some(message => message.role === "system" && message.content.includes("[Plan]"))
     const last = messages.at(-1)
     if (last?.role === "user" && tools.some(tool => tool.name === "spawn_agent")) {
       const delegate = /^委派\s+(\S+)\s+([\s\S]+)$/.exec(last.content.trim())
@@ -63,6 +64,7 @@ export const demoAdapter: LLMAdapter = {
             ]
           } }] })
         }
+        if (planning) return response("规划完成，未修改文件。\n\n1. 确定任务目标和交付内容。\n2. 核对工作区文件与所需权限。\n3. 在 Build 模式执行后检查结果。")
         return response("已保存这次演示的三步计划：确定任务目标、准备工作区文件、检查并交付结果。")
       }
       if (name === "ask_user") return response("已收到你的回答。本地演示完成了这次提问。")
@@ -72,6 +74,7 @@ export const demoAdapter: LLMAdapter = {
     let tool
     try { tool = toolFor(user?.content.trimStart() ?? "") }
     catch { return response("工具参数需要使用 JSON 格式。") }
+    if (planning && tool?.name !== "read_file" && tool?.name !== "ask_user") tool = toolFor("计划")
     if (!tool) return response("本地演示可以实际调用 Smith 的工具。输入「计划」生成任务计划，输入「读取 文件名」读取工作区文件，或输入「写入 文件名」并在下一行填写内容。输入「提问」可以体验交互问答。")
     const call = tools.some(entry => entry.name === tool.name) ? tool : { name: "expand_tool", args: { name: tool.name } }
     return success({ role: "assistant", content: "", calls: [{ ...call, id: crypto.randomUUID() }] })

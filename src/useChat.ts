@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { getSessionStatus, type AgentEvent, type AgentRuntime, type Outcome, type Result, type SessionMeta,
+import { getSessionStatus, type AgentMode, type AgentEvent, type AgentRuntime, type Outcome, type Result, type SessionMeta,
   type ContextUsageSnapshot, type InputQueueEntry, type InputRoute, type Project, type SessionStatus, type StoredMessage } from "smith-agent-harness"
 import { openWebHost, type WebHost } from "./host"
 
@@ -11,6 +11,7 @@ interface Checkpoint {
   readError?: string
 }
 interface LiveTurn {
+  mode: AgentMode
   optimistic: string
   startCount: number
   stream: string
@@ -43,11 +44,21 @@ export function useChat() {
   const [id, setId] = useState<string | null>(null)
   const selected = useRef<string | null>(null)
   const [view, setView] = useState<Checkpoint>(empty)
+  const [preferredMode, setPreferredMode] = useState<AgentMode>()
   const [queued, setQueued] = useState<InputQueueEntry[]>([])
   const queueRevision = useRef(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [runs, setRuns] = useState<Record<string, LiveTurn>>({})
+  const activeMode = view.status && view.status.status !== "idle" ? view.status.mode ?? "execute" : undefined
+  const queueMode = queued.length ? queued[0].mode ?? "execute" : undefined
+  const mode = (id && runs[id]?.mode) || activeMode || queueMode || preferredMode || view.status?.mode || "execute"
+  const modeLocked = !!(loading || activeMode || queueMode || id && runs[id])
+  function changeMode(next: AgentMode) {
+    if (modeLocked) return
+    setPreferredMode(next)
+    if (id) rememberTab("smith:mode:" + id, next)
+  }
   const agents = useRef(new Map<string, AgentRuntime>())
   const unreadable = useRef(new Set<string>())
   const viewRevision = useRef(0)
@@ -124,6 +135,8 @@ export function useChat() {
     selected.current = sessionId
     ++viewRevision.current
     setId(sessionId)
+    const savedMode = sessionId ? tabValue("smith:mode:" + sessionId) : undefined
+    setPreferredMode(savedMode === "plan" || savedMode === "execute" ? savedMode : undefined)
     setDraftProject(projectId)
     rememberTab(projectKey, projectId)
     setView(empty)
@@ -254,7 +267,11 @@ export function useChat() {
   function selectCreated(h: WebHost, chat: SessionMeta, original: string | null) {
     ++directoryRevision.current
     setSessions(rows => [chat, ...rows.filter(row => row.id !== chat.id)])
-    if (selected.current === original) select(h, chat.id)
+    if (selected.current === original) {
+      if (!original && preferredMode) rememberTab("smith:mode:" + chat.id, preferredMode)
+      select(h, chat.id)
+      if (!original) setPreferredMode(preferredMode)
+    }
     return chat.id
   }
 
@@ -318,11 +335,11 @@ export function useChat() {
         return { accepted, target }
       }
       onTarget?.(target)
-      const agent = host.open(target, expectedModel)
+      const agent = host.open(target, expectedModel, mode)
       agents.current.set(target, agent)
       claimed = true
       const key = target
-      setRuns(previous => ({ ...previous, [key]: { optimistic: text, startCount, stream: "", progress: "Smith 正在思考" } }))
+      setRuns(previous => ({ ...previous, [key]: { mode, optimistic: text, startCount, stream: "", progress: "Smith 正在思考" } }))
       setError("")
       const result = action === "drain" ? await agent.inputQueue.drain()
         : action ? await action(agent) : await agent.inputQueue.add(text)
@@ -382,7 +399,7 @@ export function useChat() {
   async function checkOperation(operationId: string) {
     if (!host || !id || id !== selected.current || agents.current.has(id)) return null
     try {
-      const result = unwrap(await host.open(id).operations.check(operationId))
+      const result = unwrap(await host.open(id, undefined, mode).operations.check(operationId))
       await loadView(host, id)
       return selected.current === id ? result.status : null
     } catch (err) { if (selected.current === id) setError(errorText(err)); return null }
@@ -394,7 +411,7 @@ export function useChat() {
   async function changeInput(action: (queue: AgentRuntime["inputQueue"]) => Promise<Result<void>>) {
     if (!host || !id || selected.current !== id) return false
     try {
-      unwrap(await action((agents.current.get(id) ?? host.open(id)).inputQueue))
+      unwrap(await action((agents.current.get(id) ?? host.open(id, undefined, mode)).inputQueue))
       return true
     } catch (err) {
       if (selected.current === id) setError(errorText(err))
@@ -402,7 +419,7 @@ export function useChat() {
       return false
     }
   }
-  return { host, id, sessions, projects, draftProject, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
+  return { host, id, mode, modeLocked, changeMode, sessions, projects, draftProject, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
     live: id ? runs[id] : undefined, creating, loadEarlier, loadingEarlier,
     continueQueue: (model: InputRoute) => {
       if (id && view.status?.status === "idle" && queued.length) return perform("drain", "", model)

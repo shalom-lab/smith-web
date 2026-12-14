@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react"
-import type { Project, ProjectWorkspace } from "smith-agent-harness"
+import { useEffect, useState, type FormEvent } from "react"
+import type { Project, ProjectDeletion, ProjectWorkspace } from "smith-agent-harness"
 import { Icon } from "./Icons"
 import { Drawer } from "./Panels"
 import type { WebHost } from "./host"
@@ -10,6 +10,7 @@ interface Props {
   sessionCount: number
   project?: Project
   onClose(): void
+  onDelete(): void
   onChange(created?: Project): Promise<void>
 }
 
@@ -39,7 +40,7 @@ function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspa
   </form>
 }
 
-export function ProjectPanel({ host, project, sessionCount, onChange, onClose }: Props) {
+export function ProjectPanel({ host, project, sessionCount, onChange, onDelete, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
   const activeMounts = project?.workspaces.filter(m => m.builtIn !== "disabled") ?? []
   const builtIn = project?.workspaces.find(m => m.builtIn)
@@ -47,7 +48,7 @@ export function ProjectPanel({ host, project, sessionCount, onChange, onClose }:
   const [mode, setMode] = useState<ProjectWorkspace["mode"]>("read-only")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [confirm, setConfirm] = useState<"archive" | "delete">()
+  const [confirm, setConfirm] = useState(false)
   async function apply(operation: () => Promise<Project | undefined>, created = false) {
     if (busy) return
     setBusy(true); setError("")
@@ -113,22 +114,60 @@ export function ProjectPanel({ host, project, sessionCount, onChange, onClose }:
         </section>
         <section className="lifecycle"><h3>归档与恢复</h3>
         <p>保留项目文件和 {sessionCount} 个对话，归档后仅供查阅。</p>
-        {project.archived ? <button className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.restore(project.id)))}>恢复项目</button> : confirm === "archive" ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
-          <button type="button" className="sw-secondary" onClick={() => setConfirm(undefined)}>取消</button>
+        {project.archived ? <button className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.restore(project.id)))}>恢复项目</button> : confirm ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
+          <button type="button" className="sw-secondary" onClick={() => setConfirm(false)}>取消</button>
           <button type="button" className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.archive(project.id)))}>确认归档</button>
-        </div> : <button type="button" className="sw-link" onClick={() => setConfirm("archive")}>归档项目</button>}
+        </div> : <button type="button" className="sw-link" onClick={() => setConfirm(true)}>归档项目</button>}
         </section>
         <section className="lifecycle destructive"><h3>永久删除</h3>
-        {sessionCount > 0 ? <p>项目中还有 {sessionCount} 个对话。请先移出或删除项目中的会话，包括已归档的对话。</p> : confirm === "delete" ? <div className="sw-confirm"><p>永久删除「{project.name}」？工作区文件会保留，项目记录无法恢复。</p>
-          <button className="sw-secondary" onClick={() => setConfirm(undefined)}>取消</button>
-          <button className="sw-danger" onClick={async () => {
-            setBusy(true); setError("")
-            try { unwrap(await host.projects.delete(project.id)); await onChange(); onClose() }
-            catch (err) { setError(err instanceof Error ? err.message : String(err)) }
-            finally { setBusy(false) }
-          }}>确认删除项目</button></div> : <button className="sw-link" onClick={() => setConfirm("delete")}>删除项目</button>}</section>
+        <p>删除全部对话和项目专属的自带工作区。下一步将列出删除范围。</p>
+        <button type="button" className="sw-link" onClick={onDelete}>删除项目</button></section>
       </>}
       {error && <p className="sw-error" role="alert">{error}</p>}
     </fieldset>
+  </Drawer>
+}
+
+export function DeleteProjectDialog({ host, id, onClose, onDelete }: {
+  host: WebHost
+  id: string
+  onClose(): void
+  onDelete(preview: ProjectDeletion): Promise<void>
+}) {
+  const [preview, setPreview] = useState<ProjectDeletion>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    let active = true
+    host.projects.previewDeletion(id).then(result => {
+      if (active) setPreview(unwrap(result))
+    }).catch(err => { if (active) setError(err instanceof Error ? err.message : String(err)) })
+    return () => { active = false }
+  }, [host, id])
+
+  async function confirmDeletion() {
+    if (!preview || busy || error) return
+    setBusy(true)
+    try { await onDelete(preview) }
+    catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+
+  return <Drawer placement="center" title="删除项目" icon="trash" closeLabel="取消删除项目" onClose={() => { if (!busy) onClose() }}>
+    <div className="sw-panel-body project-delete">
+      {error ? <p role="alert">{error}</p> : preview ? <>
+        <strong>永久删除「{preview.name}」？此操作无法撤销。</strong>
+        <p>将删除全部 {preview.sessionIds.length} 个对话（含已归档对话），以及对应的历史记录、计划和笔记。
+          {preview.workspaceIds.length > 0 && "项目专属的自带工作区及其中的所有文件也将被删除。"}</p>
+        <p>共享工作区、对话单独关联的目录和本地文件夹会保留。</p>
+      </> : <p>正在核对删除范围…</p>}
+      <div className="sw-actions">
+        <button type="button" data-dialog-focus className="sw-secondary" disabled={busy} onClick={onClose}>取消</button>
+        <button type="button" className="sw-danger" disabled={!preview || busy || !!error} onClick={confirmDeletion}>
+          {busy ? "正在删除…" : "确认删除项目"}</button>
+      </div>
+    </div>
   </Drawer>
 }

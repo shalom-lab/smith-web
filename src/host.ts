@@ -3,7 +3,7 @@ import {
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
-  type SessionMeta, type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
+  type AgentMode, type SessionMeta, type ModelBinding, type InputRoute, type Project, type ProjectDeletion, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { AgentSettings, type WebHostOptions } from "./agent-settings"
 import { demoAdapter } from "./demo-adapter"
@@ -147,12 +147,12 @@ export async function openWebHost(options: WebHostOptions = {}) {
       runtimes.set(sessionId, smith)
       return smith
     }
-    function open(sessionId: string, requireExisting: boolean, expectedModel?: InputRoute) {
+    function open(sessionId: string, requireExisting: boolean, expectedModel?: InputRoute, mode: AgentMode = "execute") {
       const content = "用 list_mounts 查看本次任务可用的目录及权限。路径相对于所选目录，可用 mountId 指定目录。"
       const smith = smithFor(sessionId)
       const grants = agentSettings.mcp?.grantsFor(smith.registry, agentSettings.grants) ?? agentSettings.grants
-      return smith.open({ sessionId, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
-        delegation: agentSettings.team?.delegation(smith, sessionId, grants, expectedModel),
+      return smith.open({ sessionId, mode, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
+        delegation: mode === "plan" ? undefined : agentSettings.team?.delegation(smith, sessionId, grants, expectedModel),
         grants, requireExisting, expectedModel, captureToolScope: () => chats.workspaces.snapshot(sessionId) })
     }
     return {
@@ -172,6 +172,8 @@ export async function openWebHost(options: WebHostOptions = {}) {
       pickWorkspace: (mode?: "read" | "readwrite") => workspaces.pick(mode),
       openWorkspace: (id: string) => workspaces.open(id),
       listProjects: () => projects.list(true),
+      deleteProject: (preview: ProjectDeletion) => projects.deleteWithContents(preview, chats,
+        id => id.startsWith("opfs-") ? workspaces.records.delete(id) : Promise.resolve(success(undefined))),
       async createProject(name: string, primary?: WebWorkspace, createDirectory = false) {
         if (primary) return workspaces.withConnected(primary.id, ws =>
           projects.create(name, { workspaceId: ws.id, label: ws.name }))
@@ -198,7 +200,7 @@ export async function openWebHost(options: WebHostOptions = {}) {
       attachWorkspace(projectId: string, workspace: WebWorkspace, mode: ProjectWorkspaceMode) {
         return workspaces.withConnected(workspace.id, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))
       },
-      listTools: (id?: string | null) => open(id ?? "draft-preview", false).listTools(),
+      listTools: (id?: string | null, mode?: AgentMode) => open(id ?? "draft-preview", false, undefined, mode).listTools(),
       listChats: () => chats.list(),
       retainSessions(ids: ReadonlySet<string>) {
         for (const id of runtimes.keys()) {
@@ -210,10 +212,10 @@ export async function openWebHost(options: WebHostOptions = {}) {
         return workspaces.withConnected(workspaceId, ws => chats.create({ title, projectId, systemPrompt: prompt,
           workspaces: [{ workspaceId, label: ws.name, mode: "read-write" }] }))
       },
-      open: (sessionId: string, expectedModel?: InputRoute) => open(sessionId, true, expectedModel),
-      async previewContextUsage(sessionId: string | null, draft: string, expectedModel: InputRoute, signal: AbortSignal) {
+      open: (sessionId: string, expectedModel?: InputRoute, mode?: AgentMode) => open(sessionId, true, expectedModel, mode),
+      async previewContextUsage(sessionId: string | null, draft: string, expectedModel: InputRoute, signal: AbortSignal, mode?: AgentMode) {
         try {
-          return await open(sessionId ?? "draft-preview", sessionId !== null, expectedModel).context.previewUsage(draft, signal)
+          return await open(sessionId ?? "draft-preview", sessionId !== null, expectedModel, mode).context.previewUsage(draft, signal)
         } catch (error) { return failure(error instanceof Error ? error.message : String(error)) }
       },
       settings: models.read,

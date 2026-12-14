@@ -215,3 +215,7 @@ aside#workspace-preview:not([hidden]), dialog#workspace-preview[open] { display:
 .sw-file-dock .sw-panel-header { background: #fcfdfb; }
 .sw-panel :is(.sw-primary,.sw-secondary,.sw-danger) { border-radius: 9px; }
 .sw-panel .sw-field select { font-family: var(--body-font); }
+
+.project-delete { overflow-wrap: anywhere; line-height: 1.6 }
+.project-delete p { margin: 0; font-size: 14px }
+.project-delete .sw-actions { justify-content: flex-end; flex-wrap: wrap }

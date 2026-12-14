@@ -61,18 +61,11 @@ export function useContextMenu<T extends HTMLElement>(openMenu?: (element: T, po
   }
 }
 
-export function SidebarRow({ openMenu, onClick, menuLabel, ...props }: ComponentProps<"button"> & {
-  menuLabel?: string
+export function SidebarRow({ openMenu, onClick, ...props }: ComponentProps<"button"> & {
   openMenu?: (element: HTMLButtonElement, point: MenuPoint) => void
 }) {
   const handlers = useContextMenu(openMenu, onClick)
-  return <><button {...props} {...handlers}/>
-    {menuLabel && openMenu && <button type="button" className="nav-more" disabled={props.disabled}
-      aria-label={menuLabel} aria-haspopup="dialog" onClick={event => {
-        const rect = event.currentTarget.getBoundingClientRect()
-        openMenu(event.currentTarget, { x: rect.left, y: rect.bottom + 4 })
-      }}>•••</button>}
-  </>
+  return <button {...props} {...handlers}/>
 }
 
 export function PopupMenu({ point, label, close, children }: {
@@ -88,8 +81,11 @@ export function PopupMenu({ point, label, close, children }: {
   </dialog>
 }
 
-export function ProjectMenu({ point, name, close, manage }: {
-  point: MenuPoint; name: string; close: () => void; manage: () => void
+export function ProjectMenu({ point, name, close, manage, remove }: {
+  point: MenuPoint; name: string; close: () => void; manage: () => void; remove: () => void
 }) {
-  return <PopupMenu point={point} label={"项目操作：" + name} close={close}><button autoFocus onClick={manage}>管理项目</button></PopupMenu>
+  return <PopupMenu point={point} label={"项目操作：" + name} close={close}>
+    <button autoFocus onClick={manage}>管理项目</button>
+    <button className="chat-delete-item" onClick={remove}>删除项目</button>
+  </PopupMenu>
 }
