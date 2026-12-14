@@ -69,6 +69,7 @@ npm run dev
 
 ```sh
 npm run build
+npm run test:host
 npm run test:browser
 npm run preview
 ```
@@ -95,6 +96,8 @@ npm run preview
 聊天区先显示近期消息。点击「加载更早的消息」向前翻页，关联的工具调用和结果一起显示。新会话使用历史索引统计总轮数和步数。旧索引缺少统计时，界面会标明「已加载」，翻到开头后显示完整计数。
 
 ### 工具权限、MCP 与协作角色
+
+[网页入口](src/useChat.ts) 调用 `openWebHost({ mcp: true, multiAgent: true })` 启用两项能力。定制宿主时可以只传其中一项，也可以用 `openWebHost()` 同时省略。未启用的模块不会创建管理器、恢复设置或显示设置入口。已有配置保留在浏览器中。本地工具权限始终生效。
 
 在设置中选择「工具权限」可逐项设置允许、每次询问或禁用。修改会影响后续调用，工作区目录仍受挂载权限限制。
 

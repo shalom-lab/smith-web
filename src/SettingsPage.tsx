@@ -6,9 +6,11 @@ import { LayoutSettings } from "./ColumnLayout"
 import { Icon } from "./Icons"
 import "./SettingsPage.css"
 
-function currentSection() {
+function currentSection({ agentSettings }: WebHost) {
   const name = location.hash.split("/")[1]
-  return name === "layout" || name === "tools" || name === "mcp" || name === "agents" ? name : "models"
+  if (name === "mcp" && agentSettings.mcp) return name
+  if (name === "agents" && agentSettings.team) return name
+  return name === "layout" || name === "tools" ? name : "models"
 }
 
 const permissionLabel = { allow: "允许", ask: "每次询问", deny: "禁用" }
@@ -42,18 +44,18 @@ function ToolSettings({ host }: { host: WebHost }) {
 }
 
 export function SettingsPage({ host, settings }: { host: WebHost; settings: ReturnType<WebHost["settings"]> }) {
-  const [section, setSection] = useState(() => currentSection())
+  const [section, setSection] = useState(() => currentSection(host))
   useEffect(() => {
-    const navigate = () => setSection(currentSection())
+    const navigate = () => setSection(currentSection(host))
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
-  }, [])
+  }, [host])
   return <section className="settings-page" aria-label="设置">
     <nav className="settings-nav" aria-label="设置分类">
       <a href="#settings/models" aria-current={section === "models" ? "page" : undefined}><Icon name="chip" size={16}/>模型连接</a>
       <a href="#settings/tools" aria-current={section === "tools" ? "page" : undefined}><Icon name="terminal" size={16}/>工具权限</a>
-      <a href="#settings/mcp" aria-current={section === "mcp" ? "page" : undefined}><Icon name="browser" size={16}/>MCP 服务</a>
-      <a href="#settings/agents" aria-current={section === "agents" ? "page" : undefined}><Icon name="user" size={16}/>协作角色</a>
+      {host.agentSettings.mcp && <a href="#settings/mcp" aria-current={section === "mcp" ? "page" : undefined}><Icon name="browser" size={16}/>MCP 服务</a>}
+      {host.agentSettings.team && <a href="#settings/agents" aria-current={section === "agents" ? "page" : undefined}><Icon name="user" size={16}/>协作角色</a>}
       <a href="#settings/layout" aria-current={section === "layout" ? "page" : undefined}><Icon name="panelRight" size={16}/>界面布局</a>
     </nav>
     <div className="settings-content">
@@ -96,7 +98,7 @@ function McpSettings({ host }: { host: WebHost }) {
         onChange={event => setUrl(event.target.value)}/></label>
       <label>Bearer 令牌（可选）<input type="password" autoComplete="off" value={token}
         onChange={event => setToken(event.target.value)}/></label>
-      <button className="primary" disabled={settings.mcp.list().some(item => item.namespace === name.trim())}>连接服务</button>
+      <button className="primary" disabled={settings.mcp?.list().some(item => item.namespace === name.trim())}>连接服务</button>
     </form>
     {error && <p role="alert">{error}</p>}
     {settings.services().map(({ namespace, url, connection }) => <section key={namespace}>
@@ -109,7 +111,7 @@ function McpSettings({ host }: { host: WebHost }) {
       </div>
       {connection?.connected && !connection.tools.length && <p>服务未提供工具。</p>}
       {connection?.tools.map(tool => {
-        const grant = settings.mcp.permissions(namespace)?.get(tool)
+        const grant = settings.mcp?.permissions(namespace)?.get(tool)
         return <div className="agent-setting-row" key={tool}>
           <div>{tool}</div>
           <select aria-label={tool + " 权限"} value={typeof grant === "object" ? grant.permission : "ask"}
@@ -140,7 +142,7 @@ function RoleSettings({ host }: { host: WebHost }) {
     <form onSubmit={event => {
       event.preventDefault()
       try {
-        if (!editing && settings.team.list().some(role => role.name === draft.name.trim())) throw new Error("角色名已存在，请选择编辑")
+        if (!editing && settings.team?.list().some(role => role.name === draft.name.trim())) throw new Error("角色名已存在，请选择编辑")
         settings.saveRole(draft)
         reset()
       } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
@@ -157,7 +159,7 @@ function RoleSettings({ host }: { host: WebHost }) {
         {editing && <button type="button" className="text-action" onClick={reset}>取消</button>}</div>
     </form>
     {error && <p role="alert">{error}</p>}
-    {settings.team.list().map(role => <div className="agent-setting-row" key={role.name}>
+    {settings.team?.list().map(role => <div className="agent-setting-row" key={role.name}>
       <div><strong>{role.name}</strong><small>{role.readWorkspace ? "工作区只读" : "仅任务内容"} · 最多 {role.maxModelRequests} 次请求</small></div>
       <button className="text-action" onClick={() => { setDraft(role); setEditing(true); setError("") }}>编辑角色</button>
       <button className="text-action" onClick={() => {

@@ -5,7 +5,7 @@ import {
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
   type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
-import { AgentSettings } from "./agent-settings"
+import { AgentSettings, type WebHostOptions } from "./agent-settings"
 import { demoAdapter } from "./demo-adapter"
 import { WebWorkspaces, type WebWorkspace } from "./workspaces"
 import { BrowserModelSettings, modelProtocol, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
@@ -41,7 +41,7 @@ const demoBinding: ModelBinding = {
   model: { providerId: "demo", modelName: "smith-local" }, adapter: demoAdapter, budget, supportsTools: true
 }
 
-export async function openWebHost() {
+export async function openWebHost(options: WebHostOptions = {}) {
   if (!globalThis.navigator?.locks)
     throw new Error("当前环境无法锁定持久会话，请通过 HTTPS 或 localhost 打开工作区，并使用支持 Web Locks 的浏览器。")
   const store = unwrap(await IndexedDBStorage.open({
@@ -76,11 +76,11 @@ export async function openWebHost() {
     const project = all.data.find(p => p.workspaces.some(m => m.workspaceId === id))
     return project ? failure("工作区仍被项目「" + project.name + "」使用", 409) : success(undefined)
   })
-  const agentSettings = new AgentSettings()
+  const agentSettings = new AgentSettings(options)
   const runtimes = new Map<string, Smith>()
   function releaseSession(id: string) {
     const instance = runtimes.get(id)
-    if (instance) agentSettings.mcp.detach(instance.registry)
+    if (instance) agentSettings.mcp?.detach(instance.registry)
     instance?.close()
     runtimes.delete(id)
   }
@@ -143,16 +143,16 @@ export async function openWebHost() {
       unwrap(registerPromptPresetTools(registry, presets))
       unwrap(registerStatusTool(registry))
       unwrap(registerDiagnosticsTool(registry, logs))
-      unwrap(agentSettings.mcp.attach(registry))
+      if (agentSettings.mcp) unwrap(agentSettings.mcp.attach(registry))
       runtimes.set(sessionId, smith)
       return smith
     }
     function open(sessionId: string, requireExisting: boolean, expectedModel?: InputRoute) {
       const content = "用 list_mounts 查看本次任务可用的目录及权限。路径相对于所选目录，可用 mountId 指定目录。"
       const smith = smithFor(sessionId)
-      const grants = agentSettings.mcp.grantsFor(smith.registry, agentSettings.grants)
+      const grants = agentSettings.mcp?.grantsFor(smith.registry, agentSettings.grants) ?? agentSettings.grants
       return smith.open({ sessionId, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
-        delegation: agentSettings.team.delegation(smith, sessionId, grants, expectedModel),
+        delegation: agentSettings.team?.delegation(smith, sessionId, grants, expectedModel),
         grants, requireExisting, expectedModel, captureToolScope: () => chats.workspaces.snapshot(sessionId) })
     }
     return {

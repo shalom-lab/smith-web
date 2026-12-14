@@ -150,7 +150,7 @@ export function useChat() {
     let alive = true
     let opened: WebHost | undefined
     async function initialize() {
-      const h = await openWebHost()
+      const h = await openWebHost({ mcp: true, multiAgent: true })
       if (!alive) { h.close(); return }
       opened = h
       const rows = await refreshDirectory(h)

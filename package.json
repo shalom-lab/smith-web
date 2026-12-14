@@ -16,6 +16,7 @@
     "prebuild": "npm run build:core",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "test:host": "node --test tests/host.test.mjs",
     "test:browser": "node --test tests/browser.test.mjs"
   },
   "dependencies": {
@@ -32,6 +33,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.0",
+    "fake-indexeddb": "6.2.5",
     "typescript": "5.9.3",
     "vite": "^7.2.0"
   }
