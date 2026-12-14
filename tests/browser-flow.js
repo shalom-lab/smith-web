@@ -471,10 +471,16 @@ async function main() {
   await until(() => contains("本地演示可以实际调用") && !button("停止生成"), "First turn required OPFS")
   expect(!frame.contentWindow.opfsCalls, "Sending the first turn touched OPFS")
   await reload()
-  await until(() => contains("本地演示可以实际调用") && button("添加浏览器工作区"), "Reload cleared a new conversation")
+  await until(() => contains("本地演示可以实际调用") && button("展开工作区"), "Reload cleared a new conversation")
   expect(!frame.contentWindow.opfsCalls, "Opening the pure chat touched OPFS")
   sessionStorage.removeItem("test-no-opfs")
   await reload()
+  await click("新对话")
+  await click("对话工作区")
+  const draftToggle = await until(() => elements('input[aria-label="自带工作区"]')[0], "Missing draft workspace")
+  expect(draftToggle.checked, "Independent drafts should start with storage enabled")
+  draftToggle.click()
+  await until(() => button("添加浏览器工作区"), "Cannot opt out of draft storage")
   const originalAdd = frame.contentWindow.IDBObjectStore.prototype.add
   const originalDirectory = frame.contentWindow.navigator.storage.getDirectory
   let physicalCalls = 0
@@ -576,7 +582,7 @@ async function main() {
   expect(countLabel() === "1 轮 · " + (Number(savedCount.split(" ")[3]) + 1) + " 步", "Answering a pending question must advance a step in the same turn")
   await send("写入 plan.md\nexample")
   await until(() => contains("规划完成，未修改文件") && !button("停止生成"), "Plan demo did not produce a plan")
-  expect(!button("批准执行") && !elements("#workspace-files").length, "Planning created a workspace or requested a write")
+  expect(!button("批准执行") && contains("工作区里还没有文件") && !button("plan.md"), "Plan wrote a file or requested a write")
   await changeMode("execute")
   await click("可用工具")
   await until(() => elements(".tool-catalog")[0]?.textContent.includes("write_file"), "Build did not restore the tool catalog")

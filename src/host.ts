@@ -3,11 +3,11 @@ import {
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
-  type AgentMode, type SessionMeta, type ModelBinding, type InputRoute, type Project, type ProjectDeletion, type ProjectWorkspaceMode, type Result, type SmithOptions
+  type AgentMode, type WorkspaceMount, type SessionMeta, type ModelBinding, type InputRoute, type Project, type ProjectDeletion, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
 import { AgentSettings, type WebHostOptions } from "./agent-settings"
 import { demoAdapter } from "./demo-adapter"
-import { WebWorkspaces, type WebWorkspace } from "./workspaces"
+import { WebWorkspaces } from "./workspaces"
 import { BrowserModelSettings, modelProtocol, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
 export type { WebProvider, WebSettings, WebSettingsInput } from "./model-settings"
 
@@ -155,6 +155,18 @@ export async function openWebHost(options: WebHostOptions = {}) {
         delegation: mode === "plan" ? undefined : agentSettings.team?.delegation(smith, sessionId, grants, expectedModel),
         grants, requireExisting, expectedModel, captureToolScope: () => chats.workspaces.snapshot(sessionId) })
     }
+    const removeOwned = (id: string) => id.startsWith("opfs-") ? workspaces.records.delete(id) : Promise.resolve(success(undefined))
+    function createChat({ title, projectId, workspaceId, builtIn = !projectId, mode = "read-only", useAsDefault = false }: {
+      title?: string; projectId?: string; workspaceId?: string; builtIn?: boolean; mode?: ProjectWorkspaceMode; useAsDefault?: boolean
+    } = {}) {
+      const create = (links: Omit<WorkspaceMount, "id">[]) =>
+        chats.create({ title, projectId, systemPrompt: prompt, workspaces: links,
+          ...(workspaceId && useAsDefault && { defaultWorkspaceId: workspaceId }) })
+      const createLinked = (extra: Omit<WorkspaceMount, "id">[]) => builtIn
+        ? workspaces.withBuiltIn((title?.trim() || "对话") + "文件", mount => create([mount, ...extra]))
+        : create(extra)
+      return workspaceId ? workspaces.withConnected(workspaceId, ws => createLinked([{ workspaceId, label: ws.name, mode }])) : createLinked([])
+    }
     return {
       agentSettings,
       configurableTools: () => smithFor("draft-preview").registry.list().filter(tool => agentSettings.grants.get(tool.name)),
@@ -172,33 +184,20 @@ export async function openWebHost(options: WebHostOptions = {}) {
       pickWorkspace: (mode?: "read" | "readwrite") => workspaces.pick(mode),
       openWorkspace: (id: string) => workspaces.open(id),
       listProjects: () => projects.list(true),
-      deleteProject: (preview: ProjectDeletion) => projects.deleteWithContents(preview, chats,
-        id => id.startsWith("opfs-") ? workspaces.records.delete(id) : Promise.resolve(success(undefined))),
-      async createProject(name: string, primary?: WebWorkspace, createDirectory = false) {
-        if (primary) return workspaces.withConnected(primary.id, ws =>
-          projects.create(name, { workspaceId: ws.id, label: ws.name }))
-        if (!createDirectory || !name.trim()) return projects.create(name)
-        return workspaces.records.createLinked(() => workspaces.create(name.trim() + "文件"), ws =>
-          workspaces.withConnected(ws.id, () => projects.create(name, { workspaceId: ws.id, label: ws.name, builtIn: "enabled" })))
-      },
-      addProjectWorkspace(project: Project) {
-        return workspaces.records.createLinked(() => workspaces.create(project.name + "文件"), ws =>
-          workspaces.withConnected(ws.id, () => projects.attach(project.id,
-            { workspaceId: ws.id, label: ws.name, mode: "read-write", builtIn: "enabled" })))
-      },
-      addChatWorkspace(sessionId: string | null, title?: string, projectId?: string, existingId?: string, mode: ProjectWorkspaceMode = "read-only") {
-        const attach = (workspaceId: string) => workspaces.withConnected<SessionMeta | null>(workspaceId, async ws => {
-          const mount = { workspaceId, label: ws.name, mode: existingId ? mode : "read-write" as const,
-            ...(!existingId && { builtIn: "enabled" as const }) }
-          if (!sessionId) return chats.create({ projectId, systemPrompt: prompt, workspaces: [mount] })
+      deleteProject: (preview: ProjectDeletion) => projects.deleteWithContents(preview, chats, removeOwned),
+      deleteChat: (session: SessionMeta, discardUnresolved = false) => chats.deleteWithContents(session, removeOwned, discardUnresolved),
+      createProject: (name: string) => workspaces.withBuiltIn(name.trim() + "文件", mount => projects.create(name, mount)),
+      addProjectWorkspace: (project: Project) => workspaces.withBuiltIn(project.name + "文件", mount => projects.attach(project.id, mount)),
+      addChatWorkspace(sessionId: string, title?: string, existingId?: string, mode: ProjectWorkspaceMode = "read-only") {
+        const attach = async (mount: Omit<WorkspaceMount, "id">) => {
           const result = await chats.workspaces.attach(sessionId, mount)
           return result.ok ? success(null) : result
-        })
-        return existingId ? attach(existingId) : workspaces.records.createLinked(
-          () => workspaces.create(title ? title + "文件" : "浏览器工作区"), ws => attach(ws.id))
+        }
+        return existingId ? workspaces.withConnected(existingId, ws => attach({ workspaceId: existingId, label: ws.name, mode }))
+          : workspaces.withBuiltIn((title || "对话") + "文件", attach)
       },
-      attachWorkspace(projectId: string, workspace: WebWorkspace, mode: ProjectWorkspaceMode) {
-        return workspaces.withConnected(workspace.id, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))
+      attachWorkspace(projectId: string, workspaceId: string, mode: ProjectWorkspaceMode) {
+        return workspaces.withConnected(workspaceId, ws => projects.attach(projectId, { workspaceId: ws.id, label: ws.name, mode }))
       },
       listTools: (id?: string | null, mode?: AgentMode) => open(id ?? "draft-preview", false, undefined, mode).listTools(),
       listChats: () => chats.list(),
@@ -207,11 +206,7 @@ export async function openWebHost(options: WebHostOptions = {}) {
           if (id !== "draft-preview" && !ids.has(id)) releaseSession(id)
         }
       },
-      async createChat(title?: string, workspaceId?: string, projectId?: string) {
-        if (!workspaceId) return chats.create({ title, projectId, systemPrompt: prompt })
-        return workspaces.withConnected(workspaceId, ws => chats.create({ title, projectId, systemPrompt: prompt,
-          workspaces: [{ workspaceId, label: ws.name, mode: "read-write" }] }))
-      },
+      createChat,
       open: (sessionId: string, expectedModel?: InputRoute, mode?: AgentMode) => open(sessionId, true, expectedModel, mode),
       async previewContextUsage(sessionId: string | null, draft: string, expectedModel: InputRoute, signal: AbortSignal, mode?: AgentMode) {
         try {

@@ -42,7 +42,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
   const [rows, setRows] = useState<RecordRow[]>()
   const [id, setId] = useState(selected)
   const [query, setQuery] = useState("")
-  const [filter, setFilter] = useState("shared")
+  const [filter, setFilter] = useState("all")
   const privateIds = useMemo(() => privateWorkspaceIds(projects, sessions), [projects, sessions])
   const [action, setAction] = useState<"create" | "rename" | "link" | "delete">()
   const [name, setName] = useState("")
@@ -80,7 +80,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
       const unused = !refs.projects.length && !refs.sessions.length
       const matches = [item.name, item.id, ...refs.projects.map(r => r.project.name), ...refs.sessions.map(r => r.session.title)]
         .some(value => value.toLocaleLowerCase().includes(text))
-      return matches && (filter === "all" || filter === "unused" && unused || filter === "private" && privateIds.has(item.id) || filter === "shared" && !privateIds.has(item.id))
+      return !privateIds.has(item.id) && matches && (filter === "all" || unused)
     }) ?? []
   }, [rows, query, filter, usage, privateIds])
   const row = filtered.find(item => item.id === id) ?? filtered[0]
@@ -92,7 +92,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
   const projectChoices = projects.filter(p => !p.archived && !linkedProjects.has(p.id))
   const sessionChoices = sessions.filter(s => !s.archived && !s.unreadable && (!s.projectId || activeProjects.has(s.projectId)) && !linkedSessions.has(s.id))
   function select(next?: string) { setId(next); setAction(undefined); setError(""); setTarget("") }
-  function reveal(next: string) { setQuery(""); setFilter("shared"); select(next) }
+  function reveal(next: string) { setQuery(""); setFilter("all"); select(next) }
   async function run(work: () => Promise<void>) {
     if (working.current) return
     working.current = true; setBusy(true); setError("")
@@ -114,7 +114,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
   </form>
   return <section className="wd-page" aria-label="工作区">
     <fieldset disabled={busy} className="wd-body">
-      <div className="wd-toolbar"><div><h1>工作区 <small>{rows ? filtered.length : "…"}</small></h1><p>默认显示独立和共享目录。专用目录可在「自带」中查看。</p></div>
+      <div className="wd-toolbar"><div><h1>工作区 <small>{rows ? filtered.length : "…"}</small></h1><p>管理独立工作区和本地文件夹。自带工作区在所属项目或对话中管理。</p></div>
         <div className="wd-toolbar-actions"><button className="primary" title="创建浏览器文件目录" onClick={() => { setName(""); setAction("create"); setError("") }}>
           <Icon name="plus" size={15}/>新建工作区</button>
           {host.canPickWorkspace && <button className="secondary" title="选择本地目录" onClick={() => void run(async () => {
@@ -126,7 +126,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
       {loadError && <p role="alert" className="wd-error">{loadError}<button type="button" onClick={() => retry(v => v + 1)}>重试</button></p>}
       <div className="wd-search"><input type="search" aria-label="搜索工作区" placeholder="搜索名称、项目或对话" value={query} onChange={e => { setQuery(e.target.value); setAction(undefined) }}/>
         <select aria-label="筛选工作区" value={filter} onChange={e => { setFilter(e.target.value); setAction(undefined) }}>
-          <option value="shared">独立与共享</option><option value="private">自带</option><option value="unused">未关联</option><option value="all">全部工作区</option>
+          <option value="all">全部</option><option value="unused">未关联</option>
         </select></div>
       <div className="wd-layout">
         <nav className="wd-catalog" aria-label="工作区列表">
@@ -137,13 +137,13 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
               <button className="wd-row" aria-expanded={active} aria-current={active ? "true" : undefined} onClick={() => select(item.id)}>
                 <span className={"wd-kind-icon " + item.kind}><Icon name={item.kind === "directory" ? "folder" : "browser"} size={18}/></span>
                 <span className="wd-row-content"><strong className="wd-name" title={item.name}>{item.name}</strong>
-                  <span className="wd-row-meta"><span className="wd-badge" data-private={privateIds.has(item.id)}>{privateIds.has(item.id) ? refs.projects.length ? "项目自带" : "对话自带" : item.kind === "directory" ? "本地目录" : "浏览器"}</span></span>
+                  <span className="wd-row-meta"><span className="wd-badge">{item.kind === "directory" ? "本地目录" : "浏览器"}</span></span>
                   <small>{refs.projects.length || refs.sessions.length ? refs.projects.length + " 项目 · " + refs.sessions.length + " 对话" : "未关联"}</small></span>
                 <Icon name="chevron" size={13}/>
               </button>
             </li>
           })}</ul>
-          {!filtered.length && <p className="wd-empty">{rows ? rows.length ? filter === "shared" && !query ? "暂无独立或共享目录" : "没有匹配的工作区" : "暂无工作区" : "正在读取…"}</p>}
+          {!filtered.length && <p className="wd-empty">{rows ? rows.length ? filter === "all" && !query ? "暂无独立或共享目录" : "没有匹配的工作区" : "暂无工作区" : "正在读取…"}</p>}
         </nav>
         {row ? <article className="wd-detail" key={row.id}>
           <header className="wd-detail-header"><div><span className="wd-eyebrow">{row.kind === "directory" ? "本地文件夹" : "浏览器存储"}</span>

@@ -39,6 +39,7 @@ export function useChat() {
   const [host, setHost] = useState<WebHost | null>(null)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [draftBuiltIn, setDraftBuiltIn] = useState(() => !tabValue(projectKey))
   const [draftProject, setDraftProject] = useState<string | undefined>(() => tabValue(projectKey))
   const projectRefresh = useRef<Promise<unknown> | undefined>(undefined)
   const [id, setId] = useState<string | null>(null)
@@ -138,6 +139,7 @@ export function useChat() {
     const savedMode = sessionId ? tabValue("smith:mode:" + sessionId) : undefined
     setPreferredMode(savedMode === "plan" || savedMode === "execute" ? savedMode : undefined)
     setDraftProject(projectId)
+    setDraftBuiltIn(!projectId)
     rememberTab(projectKey, projectId)
     setView(empty)
     setQueued([])
@@ -281,7 +283,7 @@ export function useChat() {
     creatingRef.current = true
     setCreating(true)
     try {
-      const chat = unwrap(await h.createChat(title, undefined, draftProject))
+      const chat = unwrap(await h.createChat({ title, projectId: draftProject, builtIn: draftBuiltIn }))
       return selectCreated(h, chat, null)
     } finally { creatingRef.current = false; setCreating(false) }
   }
@@ -293,11 +295,15 @@ export function useChat() {
     try {
       const session = sessions.find(s => s.id === id)
       const builtIn = session?.workspaces.find(m => m.builtIn)
-      if (!existingId && id && builtIn) {
+      if (!id) {
+        const created = unwrap(await host.createChat({ projectId: draftProject, workspaceId: existingId,
+          builtIn: !existingId || draftBuiltIn, mode }))
+        return selectCreated(host, created, null)
+      }
+      if (!existingId && builtIn) {
         unwrap(await host.chats.workspaces.update(id, builtIn.id, { enabled: true }))
       } else {
-        const created = unwrap(await host.addChatWorkspace(id, session?.title, draftProject, existingId, mode))
-        if (created) return selectCreated(host, created, null)
+        unwrap(await host.addChatWorkspace(id, session?.title, existingId, mode))
       }
       await refreshDirectory(host)
       return id
@@ -312,7 +318,7 @@ export function useChat() {
     try {
       const workspace = existingId ? unwrap(await host.openWorkspace(existingId)) : unwrap(await host.pickWorkspace())
       if (!workspace || selected.current !== original) return
-      const created = unwrap(await host.createChat(existingId ? undefined : workspace.name, workspace.id))
+      const created = unwrap(await host.createChat({ title: existingId ? undefined : workspace.name, workspaceId: workspace.id, mode: "read-write", useAsDefault: true }))
       selectCreated(host, created, original)
     } finally { creatingRef.current = false; setCreating(false) }
   }
@@ -419,7 +425,7 @@ export function useChat() {
       return false
     }
   }
-  return { host, id, mode, modeLocked, changeMode, sessions, projects, draftProject, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
+  return { host, id, mode, modeLocked, changeMode, sessions, projects, draftProject, draftBuiltIn, setDraftBuiltIn, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
     live: id ? runs[id] : undefined, creating, loadEarlier, loadingEarlier,
     continueQueue: (model: InputRoute) => {
       if (id && view.status?.status === "idle" && queued.length) return perform("drain", "", model)

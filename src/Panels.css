@@ -82,7 +82,7 @@
 .sw-manual-model button { flex-shrink: 0; min-height: 43px }
 @media (max-width: 500px) { .sw-panel-header { padding: 16px 18px } .sw-panel-body { padding: 20px 18px } }
 .project-body { border: 0; margin: 0; min-inline-size: 0; }
-.project-form, .project-roots, .project-root, .project-attach { display: grid; gap: 12px; }
+.project-form, .project-roots, .project-root, .project-attach, .chat-attach { display: grid; gap: 12px; }
 .project-form > button, .project-attach > button, .project-root > button { justify-self: start; }
 .project-roots h3 { margin: 8px 0 0; font-size: 14px; }
 .project-root { padding: 14px; background: #f4f5ed; border: 1px solid #d7ddc9; border-radius: 8px; }

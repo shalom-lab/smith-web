@@ -75,6 +75,8 @@ export async function verifyRecovery({ frame, until, click, button, elements, co
     row.innerText.includes("save_note") && row.innerText.includes("已完成")), "Note receipt did not reconcile history")
   await click("管理当前对话")
   await click("删除对话")
+  await until(() => contains("删除后将失去核实记录") && frame.contentDocument.activeElement === button("返回"),
+    "Unresolved operation deletion must warn and focus the safe action")
   await click("确认删除")
   await until(() => !elements("dialog[open]").length && !button("管理当前对话"), "Disposable conversation was not removed")
   await click(original)

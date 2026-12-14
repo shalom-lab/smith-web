@@ -8,6 +8,7 @@ import { FilesPanel } from "./FilesPanel"
 import type { FileTabs } from "./file-tabs"
 import { useChat } from "./useChat"
 import { SidebarRow, ProjectMenu, type MenuPoint } from "./SidebarRow"
+import { privateWorkspaceIds } from "./workspace-usage"
 import { ChatWorkspace } from "./ChatWorkspace"
 import { ChatSettings } from "./ChatSettings"
 import { ContextMeter } from "./ContextMeter"
@@ -105,7 +106,7 @@ export default function App() {
   const [narrowNavigation, setNarrowNavigation] = useState(() => matchMedia(navigationBreakpoint).matches)
   const [desktopCollapsed, setDesktopCollapsed] = useState(() => layoutPreference(collapsedNavigationKey))
   const [wideFiles, setWideFiles] = useState(() => matchMedia(filesBreakpoint).matches)
-  const [desktopFilesOpen, setDesktopFilesOpen] = useState(() => layoutPreference(filesDockKey, true))
+  const [desktopFilesOpen, setDesktopFilesOpen] = useState(() => layoutPreference(filesDockKey, false))
   const [mobileFilesOpen, setMobileFilesOpen] = useState(false)
   const fileTrigger = useRef<HTMLButtonElement>(null)
   const fileTabs = useRef(new Map<string, FileTabs>())
@@ -206,7 +207,7 @@ export default function App() {
     if (!id && project) return scopedWorkspace({ id: project.id, version: project.version }, mount, physical, host.projects)
   }, [host, physical, workspaceId, mount, projectClosed, session?.unreadable, current, id, project])
   const canAddWorkspace = Boolean(host && !loading && !chat.creating && !projectClosed && (!id || current) && !session?.unreadable)
-  const filesLabel = workspaceId ? filesOpen ? "收起工作区" : "展开工作区" : "添加浏览器工作区"
+  const filesLabel = workspaceId ? filesOpen ? "收起工作区" : "展开工作区" : !id && chat.draftBuiltIn ? "展开工作区" : "添加浏览器工作区"
   const settings = useSyncExternalStore(host?.subscribeSettings ?? noSubscription, host?.settings ?? noSettings)
   const providerId = session?.providerId ?? settings?.defaultModel?.providerId
   const modelName = session?.modelName ?? settings?.defaultModel?.modelName
@@ -468,7 +469,7 @@ export default function App() {
         <button className={"nav-item" + (workspacePage ? " selected" : "")} aria-current={workspacePage ? "page" : undefined} disabled={!host} onClick={() => showWorkspacePage(true)}><Icon name="folder"/>工作区</button>
         <button className={"nav-item" + (settingsPage ? " selected" : "")} aria-current={settingsPage ? "page" : undefined} disabled={!host} onClick={showSettings}><Icon name="settings"/>设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
-          <span><strong>{project?.name ?? mount?.label ?? "独立对话"}</strong><small>{projectId && !project ? "项目不可用" : projectClosed ? "已归档" : project ? "项目工作区" : workspaceId?.startsWith("directory-") ? "本地文件夹" : workspaceId ? "浏览器存储" : "未关联工作区"}</small></span></div>
+          <span><strong>{project?.name ?? mount?.label ?? "独立对话"}</strong><small>{projectId && !project ? "项目不可用" : projectClosed ? "已归档" : project ? "项目工作区" : workspaceId?.startsWith("directory-") ? "本地文件夹" : workspaceId ? "浏览器存储" : !id && chat.draftBuiltIn ? "自带工作区" : "未关联工作区"}</small></span></div>
       </div>
     </aside>
     <ChatColumn inert={drawerOpen}><header className="workspace-header">
@@ -481,7 +482,7 @@ export default function App() {
         <button className="tools-trigger chat-workspace-trigger" disabled={!canAddWorkspace} aria-label="对话工作区" title="对话工作区" onClick={() => showPanel("workspace")}><Icon name="folder" size={16}/><span>工作区</span></button>
         <button className="tools-trigger catalog-trigger" aria-label="可用工具" title="可用工具" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/><span>可用工具</span></button>
         <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={workspaceId ? !host || projectClosed : !canAddWorkspace}
-          aria-label={filesLabel} title={workspaceId ? filesLabel : "创建浏览器工作区并关联当前对话"} aria-expanded={filesOpen} aria-controls={workspaceId ? "workspace-files" : undefined}
+          aria-label={filesLabel} title={filesLabel} aria-expanded={filesOpen} aria-controls={workspaceId ? "workspace-files" : undefined}
           aria-haspopup={wideFiles ? undefined : "dialog"}
           onClick={() => workspaceId ? showFiles(!filesOpen) : void addFiles()}><Icon name="panelRight"/></button>
       </div>}
@@ -523,7 +524,7 @@ export default function App() {
           }}>{session.archived ? "恢复对话" : "移回独立对话"}</button>}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
         {welcome && <Welcome demo={demo} planning={chat.mode === "plan"} onPick={(text, needsWorkspace) => { if (needsWorkspace && !workspaceId && canAddWorkspace) void addFiles(text); else setDraft(text); input.current?.focus() }}/>}
-        {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.chats.delete(session.id).then(async result => { if (!result.ok) chat.setError(result.msg); await chat.refreshSession(session.id) })}>重试删除对话</button></p>}
+        {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.deleteChat(session).then(async result => { if (!result.ok) chat.setError(result.msg); await chat.refreshSession(session.id) })}>重试删除对话</button></p>}
       {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
         {view.offset > 0 && <button type="button" className="text-action" disabled={chat.loadingEarlier}
@@ -611,10 +612,11 @@ export default function App() {
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}
           historyTail={last?.id}/></div>
     </div></div></>}</ChatColumn>
-    {panel === "workspace" && host && <ChatWorkspace host={host} session={session} mounts={mounts} defaultId={defaultId}
+    {panel === "workspace" && host && <ChatWorkspace host={host} session={session} mounts={mounts} defaultId={defaultId} project={project}
+      draftBuiltIn={chat.draftBuiltIn} setDraftBuiltIn={chat.setDraftBuiltIn}
       sessions={chat.sessions} projects={chat.projects} add={attachFiles} close={() => setPanel(null)} manage={() => showWorkspacePage(true)}
       refresh={async () => { setMountChoice(undefined); await chat.refresh() }}/> }
-    {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject} sessionCount={chat.sessions.filter(row => row.projectId === managedProjectId).length}
+    {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject} privateIds={privateWorkspaceIds(chat.projects, chat.sessions)} sessionCount={chat.sessions.filter(row => row.projectId === managedProjectId).length}
       onDelete={() => { setPanel(null); setDeletingProject(managedProjectId) }}
       onClose={() => setPanel(null)} onChange={async created => {
         await chat.projectChanged()
@@ -647,7 +649,8 @@ export default function App() {
     {panel === "chat" && managedSession && host && <ChatSettings key={managedSession.id} host={host} session={managedSession}
       point={menuPoint} projects={chat.projects}
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
-        idle: !loading && !live && status?.status === "idle", hasMessages: (status?.messageCount ?? view.history.length) > 0
+        idle: !loading && !live && status?.status === "idle", unresolved: Boolean(status?.unresolvedOperations?.length),
+        hasMessages: (status?.messageCount ?? view.history.length) > 0
       } : undefined} onClose={closeManagement} onChanged={removed => {
         if (removed) setDrafts(all => {
           const { [managedSession.id]: _discarded, ...other } = all

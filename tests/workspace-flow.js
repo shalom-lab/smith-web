@@ -133,7 +133,7 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
   expect(!button("确认断开"), "A linked directory could be disconnected")
   await click("返回对话")
   await click("返回独立对话")
-  await until(() => !button("管理当前对话") && button("添加浏览器工作区"), "Browser virtual workspace did not recover")
+  await until(() => !button("管理当前对话") && button("展开工作区"), "Browser virtual workspace did not recover")
   expect(!button("draft.md") && !button("chapters"), "Native files leaked into virtual storage")
 
   // Keep the saved handle but remove its physical target before reloading the application.
@@ -149,7 +149,7 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
     await click("确认删除")
     await until(() => !button("管理当前对话"), "Fixture chat remained selected after deletion")
   }
-  await until(() => button("添加浏览器工作区"), "Fresh chat unexpectedly has a workspace")
+  await until(() => button("展开工作区"), "Fresh chat has no built-in workspace")
   await click("工作区")
   const localRow = () => panel()?.querySelector('[data-workspace-id="' + workspaceA + '"] .wd-row')
   const local = await until(localRow, "Saved workspace disappeared after reload")

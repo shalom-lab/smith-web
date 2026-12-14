@@ -45,22 +45,23 @@ class BrowserWorkspaceManager extends WorkspaceManager<Binding> {
       const record = await this.get(id)
       if (!record.ok) return record
       if (!record.data) return failure("工作区不存在", 404)
-      if (record.data.binding === null) {
-        const removed = await this.owner.runExclusive(JSON.stringify(["directory", id]), async () => {
-          try {
-            const origin = await navigator.storage.getDirectory()
-            const parent = await origin.getDirectoryHandle(this.dbName + "-workspaces")
-            await parent.removeEntry(id, { recursive: true })
-          } catch (error) {
-            if (!(error instanceof DOMException && error.name === "NotFoundError")) return errorResult(error)
-          }
-          return success(undefined)
-        })
-        if (!removed.ok) return removed
+      const forget = async () => {
+        const result = await super.delete(id)
+        if (result.ok) this.changed(id, null)
+        return result
       }
-      const result = await super.delete(id)
-      if (result.ok) this.changed(id, null)
-      return result
+      if (record.data.binding !== null) return forget()
+      // Keep lazy opening blocked until both the folder and its record are gone.
+      return this.owner.runExclusive(JSON.stringify(["directory", id]), async () => {
+        try {
+          const origin = await navigator.storage.getDirectory()
+          const parent = await origin.getDirectoryHandle(this.dbName + "-workspaces")
+          await parent.removeEntry(id, { recursive: true })
+        } catch (error) {
+          if (!(error instanceof DOMException && error.name === "NotFoundError")) return errorResult(error)
+        }
+        return forget()
+      })
     })
   }
 }
@@ -107,7 +108,7 @@ export class WebWorkspaces {
     const { name, binding } = record.data
     try {
       const workspace = binding ? await this.directoryWorkspace(id, name, binding)
-        : this.opfsWorkspace(id, name, await this.browserRoot(id, false))
+        : this.opfsWorkspace(id, name, await this.browserRoot(id, id.startsWith("opfs-auto-")))
       this.workspaces.set(id, workspace)
       return success(workspace)
     } catch (error) { return errorResult(error) }
@@ -218,7 +219,10 @@ export class WebWorkspaces {
 
   async open(id: string): Promise<Result<WebWorkspace>> {
     const cached = this.workspaces.get(id)
-    return cached?.connected ? success(cached) : this.openDirectory(id)
+    if (cached?.connected) return success(cached)
+    return id.startsWith("opfs-auto-")
+      ? this.owner.runExclusive(JSON.stringify(["directory", id]), () => this.openDirectory(id))
+      : this.openDirectory(id)
   }
 
   filesFor(id: string): WebWorkspace["files"] {
@@ -231,6 +235,21 @@ export class WebWorkspaces {
       readText: (path, signal) => use(ws => ws.files.readText(path, signal)),
       writeText: (path, text, revision, signal) => use(ws => ws.files.writeText(path, text, revision, signal))
     }
+  }
+
+  // Register private storage without opening OPFS on a text-only turn.
+  async withBuiltIn<T>(name: string, link: (mount: { workspaceId: string; label: string; mode: "read-write"; builtIn: "enabled" }) => Promise<Result<T>>) {
+    const id = "opfs-auto-" + crypto.randomUUID()
+    return this.owner.runExclusive<T>("workspace-binding:" + id, async () => {
+      const added = await this.database.add({ id, name, binding: null })
+      if (!added.ok) return added
+      const result = await link({ workspaceId: id, label: name, mode: "read-write", builtIn: "enabled" }).catch(errorResult)
+      if (!result.ok) {
+        const cleanup = await this.database.delete(id)
+        if (!cleanup.ok) return failure(result.msg + "。待清理工作区 " + id + "：" + cleanup.msg, result.code)
+      }
+      return result
+    })
   }
 
   async create(name = "浏览器工作区"): Promise<Result<WebWorkspace>> {
