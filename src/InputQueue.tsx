@@ -35,10 +35,11 @@ function QueueRow({ item, taskId, disabled, update, remove, steer }: QueueAction
   </li>
 }
 
-export function InputQueue({ items, ...actions }: QueueActions & { items: InputQueueEntry[] }) {
+export function InputQueue({ items, onContinue, ...actions }: QueueActions & { items: InputQueueEntry[]; onContinue?: () => void }) {
   if (!items.length) return null
   return <section className="input-queue" aria-label="待发送消息">
     <strong>排队中 · {items.length}</strong>
+    {onContinue && <button type="button" disabled={actions.disabled} onClick={onContinue}>继续处理队列</button>}
     <ul>{items.map(item => <QueueRow key={item.id} item={item} {...actions}/>)}</ul>
   </section>
 }

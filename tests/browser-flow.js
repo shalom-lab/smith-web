@@ -338,6 +338,31 @@ async function checkIsolatedReadFailure() {
     await click("确认清空")
     await until(() => !button("重新读取") && button("切换模型") && contains("从一个任务开始"),
       "Confirmed clear could not recover a conversation with an intact idle checkpoint and a missing older page")
+
+    // A saved idle queue needs explicit consent after reload. Use the disposable local chat.
+    const page = start => ({
+      history: Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: "history-row-" + (start + i) })),
+      messageIds: Array.from({ length: 32 }, () => crypto.randomUUID())
+    })
+    const generation = crypto.randomUUID()
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite")
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+      const store = tx.objectStore("kv")
+      store.put(page(0), JSON.stringify(["smith:history", id, generation, 0]))
+      store.put({ ...old, state: { ...old.state, ...page(32) },
+        manifest: { ...old.manifest, generation, pages: 1, archivedProgress: { turns: 16, steps: 16 } } }, key)
+      store.put([{ id: crypto.randomUUID(), taskId: null, text: "resume-queued-once" }], "smith:inbox:" + id)
+    })
+    await reload()
+    await until(() => button("继续处理队列") && button("加载更早的消息"), "Idle queue or history controls missing")
+    expect(contains("32 轮 · 32 步") && contains("history-row-63") && !contains("history-row-0"), "Initial window or totals wrong")
+    await click("加载更早的消息")
+    await until(() => contains("history-row-0") && !button("加载更早的消息"), "Earlier messages not loaded")
+    await click("继续处理队列")
+    await until(() => contains("33 轮 · 33 步") && !elements(".input-queue").length && !button("停止生成"),
+      "Queue did not resume once on the local model")
   } finally { db.close() }
   await click("管理当前对话")
   await click("删除对话")

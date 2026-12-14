@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ApprovalRequest, History, OperationRecovery, Questions, TextMessage } from "./Conversation"
 import { Icon, type IconName } from "./Icons"
 import { InputQueue } from "./InputQueue"
@@ -83,7 +83,7 @@ export default function App() {
     if (!id || loading || entry?.afterMessage === undefined) return
     const start = entry.afterMessage === null ? 0 : view.history.findIndex(row => row.id === entry.afterMessage) + 1
     if (!start && entry.afterMessage !== null) return
-    if (view.history.slice(start).some(row => row.role === "user" && row.content === entry.text.trim())) {
+    if (view.history.slice(start).some(row => row.role === "user" && !row.retry && row.content === entry.text.trim())) {
       setDrafts(all => {
         if (all[id] !== entry) return all
         const { [id]: _delivered, ...other } = all
@@ -132,6 +132,17 @@ export default function App() {
   const input = useRef<HTMLTextAreaElement>(null)
   const streamBox = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
+  const previousHeight = useRef<{ id: string; height: number; offset: number } | null>(null)
+  useLayoutEffect(() => {
+    const anchor = previousHeight.current
+    const box = streamBox.current
+    if (!anchor || !box) return
+    if (anchor.id === id && view.offset < anchor.offset) {
+      box.scrollTop += box.scrollHeight - anchor.height
+      atBottom.current = false
+    }
+    if (!chat.loadingEarlier || anchor.id !== id) previousHeight.current = null
+  }, [id, view.offset, chat.loadingEarlier])
   const menu = useRef<HTMLDivElement>(null)
   const toolsDialog = useRef<HTMLDialogElement>(null)
   const drawer = useRef<HTMLElement>(null)
@@ -191,7 +202,7 @@ export default function App() {
   const modelLabel = demo ? "Smith Local" : (provider?.name ?? "提供方已移除") + " · " + modelName
   const expectedModel = { providerId: providerId ?? "demo", modelName: modelName ?? "smith-local",
     ...(provider && modelName && { routeKey: routeKey(provider, modelName) }) }
-  const progress = useMemo(() => countConversationProgress(view.history), [view.history])
+  const progress = useMemo(() => view.progress ?? countConversationProgress(view.history), [view.progress, view.history])
   const status = view.status
   const unfinishedTaskId = status?.status === "unfinished" ? status.taskId : undefined
   const waiting = status?.status === "waiting_user_reply" || status?.status === "waiting_approval"
@@ -468,10 +479,15 @@ export default function App() {
         {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.chats.delete(session.id).then(async result => { if (!result.ok) chat.setError(result.msg); await chat.refreshSession(session.id) })}>重试删除对话</button></p>}
       {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
+        {view.offset > 0 && <button type="button" className="text-action" disabled={chat.loadingEarlier}
+          onClick={() => {
+            if (id && streamBox.current) previousHeight.current = { id, height: streamBox.current.scrollHeight, offset: view.offset }
+            void chat.loadEarlier()
+          }}>{chat.loadingEarlier ? "正在加载…" : "加载更早的消息"}</button>}
         <History messages={view.history}/>
         {!live && last?.role === "assistant" && last.stopReason === "length" &&
           <button type="button" className="secondary continue-reply" disabled={locked} onClick={() => void send(true)}>继续生成</button>}
-        {live && <>{live.optimistic && view.history.length <= live.startCount && <TextMessage user text={live.optimistic}/>}
+        {live && <>{live.optimistic && view.offset + view.history.length <= live.startCount && <TextMessage user text={live.optimistic}/>}
           <TextMessage text={live.stream} progress={live.progress}/></>}
         {!projectClosed && !live && status?.status === "waiting_user_reply" && <Questions key={status.pending.callId} pending={status.pending}
           onAnswer={answers => void chat.perform(agent => agent.resume(status.pending.callId, answers), "", expectedModel)} onStop={() => void chat.stop()}/>}
@@ -489,7 +505,8 @@ export default function App() {
     <div className="composer-wrap"><div className="composer-inner">
       {chat.error && <div className="error-bar" role="alert"><span>{chat.error}</span>
         <button className="icon-button" aria-label="关闭提示" onClick={() => chat.setError("")}><Icon name="x" size={14}/></button></div>}
-      <InputQueue items={chat.queued} taskId={live ? unfinishedTaskId : undefined} disabled={inputLocked}
+      <InputQueue onContinue={!live && status?.status === "idle" && !projectClosed
+        ? () => void chat.continueQueue(expectedModel) : undefined} items={chat.queued} taskId={live ? unfinishedTaskId : undefined} disabled={inputLocked}
         update={(key, text) => chat.changeInput(queue => queue.update(key, text))}
         remove={key => chat.changeInput(queue => queue.delete(key))}
         steer={(key, taskId) => chat.changeInput(queue => queue.steer(key, taskId))}/>
@@ -525,7 +542,7 @@ export default function App() {
       <div className="composer-foot"><span><span className="connection-dot"/>{demo ? "本地演示" : provider?.hasKey ? "自带密钥" : "检查提供方设置"}</span>
         {!loading && !view.readError && !session?.unreadable && <span className="conversation-count"
           title="当前对话的已记录历史：独立提问算一轮，助手回复或发起工具调用算一步。">
-          {progress.turns} 轮 · {progress.steps} 步
+          {!view.progress && view.offset > 0 && "已加载 "}{progress.turns} 轮 · {progress.steps} 步
         </span>}
         <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span>
         <ContextMeter key={draftKey} host={host} sessionId={id} draft={draft} model={expectedModel} modelLabel={modelLabel}

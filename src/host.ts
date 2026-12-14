@@ -76,10 +76,12 @@ export async function openWebHost() {
     return project ? failure("工作区仍被项目「" + project.name + "」使用", 409) : success(undefined)
   })
   const runtimes = new Map<string, Smith>()
+  function releaseSession(id: string) {
+    runtimes.get(id)?.close()
+    runtimes.delete(id)
+  }
   const detachSessionCleanup = events.subscribe(event => {
-    if (event.type !== "session_deleted") return
-    runtimes.get(event.sessionId)?.close()
-    runtimes.delete(event.sessionId)
+    if (event.type === "session_deleted") releaseSession(event.sessionId)
   })
   const logs = new StoredLogs(store, owner)
   const detachLogger = attachLogger(events, new DiagnosticLogger(logs))
@@ -191,6 +193,11 @@ export async function openWebHost() {
       },
       listTools: (id?: string | null) => open(id ?? "draft-preview", false).listTools(),
       listChats: () => chats.list(),
+      retainSessions(ids: ReadonlySet<string>) {
+        for (const id of runtimes.keys()) {
+          if (id !== "draft-preview" && !ids.has(id)) releaseSession(id)
+        }
+      },
       async createChat(title?: string, workspaceId?: string, projectId?: string) {
         if (!workspaceId) return chats.create({ title, projectId, systemPrompt: prompt })
         return workspaces.withConnected(workspaceId, ws => chats.create({ title, projectId, systemPrompt: prompt,
