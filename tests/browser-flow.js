@@ -415,8 +415,12 @@ async function verifyAgentSettings() {
   localStorage.setItem("smith:mcp:demo", location.origin + "/different-service")
   await until(() => button("填入地址") && !contains("mcp__demo__lookup"), "Another tab changed the endpoint without revoking its tools")
   await click("移除服务")
+  await click("确认移除服务")
   await section("agents", "协作角色")
   await click("删除角色")
+  await click("取消")
+  await click("删除角色")
+  await click("确认删除角色")
   await click("返回对话")
 }
 

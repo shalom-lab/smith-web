@@ -47,7 +47,7 @@
 .wd-link:hover:not(:disabled) { color: #587339; text-decoration: underline }
 .wd-reference-content small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere }
 .wd-unlink { padding: 4px 0; border: 0; background: transparent; color: #7a6251; white-space: nowrap }
-.wd-unlink:hover { text-decoration: underline }
+.wd-retention { display: flex; gap: 8px; align-items: center; border-radius: 10px; padding: 12px; color: #546655; font-size: 13px; background: #f2f5ef; }
 .wd-retained { font-size: 10px; color: var(--muted); white-space: nowrap }
 .wd-form, .wd-create { padding: 14px; margin-bottom: 20px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px }
 .wd-create h2 { font-size: 14px; margin: 0 0 12px }
@@ -87,3 +87,15 @@
 
 .wd-direct-actions { display: grid; gap: 4px; justify-items: end; flex: none }
 .wd-direct-actions select { font-size: 11px; padding: 3px 5px; max-width: 90px }
+
+.wd-layout { border-radius: 16px; box-shadow: 0 4px 20px #172c2110; }
+.wd-page .wd-toolbar h1 small, .wd-references h3 small { display: inline-block; min-width: 22px; padding: 3px 7px; border-radius: 20px; font: 12px var(--body-font); background: #e9efe5; color: #405638; text-align: center; vertical-align: middle; }
+.wd-page .wd-toolbar button, .wd-page .wd-actions button, .wd-page input, .wd-page select { border-radius: 9px; font-size: 13px; }
+.wd-page .wd-row { font-size: 14px; gap: 12px; }
+.wd-row[aria-current] { background: #e6f2dc; box-shadow: inset 3px 0 #56824f; }
+.wd-detail .wd-reference-content small, .wd-row-content small, .wd-page .wd-empty { font-size: 12px; }
+.wd-detail .wd-delete-area { background: #fff8f5; border: 1px solid #f0e1db; border-radius: 12px; padding: 14px; }
+.wd-search input { padding: 11px 14px; }
+
+.wd-row-meta .wd-badge { background: #deeee0; color: #376047; border-radius: 5px; padding: 2px 6px; }
+.wd-row-meta .wd-badge[data-private=true] { background: #e8ebfb; color: #495685; }

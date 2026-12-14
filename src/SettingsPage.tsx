@@ -68,6 +68,16 @@ export function SettingsPage({ host, settings }: { host: WebHost; settings: Retu
   </section>
 }
 
+function RemoveSetting({ label, name, onRemove }: { label: string; name: string; onRemove(): void }) {
+  const [confirm, setConfirm] = useState(false)
+  if (!confirm) return <button className="text-action remove-action" onClick={() => setConfirm(true)}>{label}</button>
+  return <div className="confirm-setting" role="group" aria-label={label}>
+    <span>确认{label}「{name}」？</span>
+    <button className="text-action" onClick={() => setConfirm(false)}>取消</button>
+    <button className="text-action remove-action" onClick={() => { setConfirm(false); onRemove() }}>确认{label}</button>
+  </div>
+}
+
 function McpSettings({ host }: { host: WebHost }) {
   const settings = host.agentSettings
   useSyncExternalStore(settings.subscribe, settings.snapshot)
@@ -107,7 +117,7 @@ function McpSettings({ host }: { host: WebHost }) {
         {connection ? <button className="text-action" onClick={() => void run(() => settings.disconnect(namespace))}>
           {connection.connected ? "断开连接" : "取消连接"}</button> :
           <button className="text-action" onClick={() => { setName(namespace); setUrl(url); setToken("") }}>填入地址</button>}
-        <button className="text-action" onClick={() => void run(() => settings.disconnect(namespace, true))}>移除服务</button>
+        <RemoveSetting label="移除服务" name={namespace} onRemove={() => void run(() => settings.disconnect(namespace, true))}/>
       </div>
       {connection?.connected && !connection.tools.length && <p>服务未提供工具。</p>}
       {connection?.tools.map(tool => {
@@ -162,10 +172,10 @@ function RoleSettings({ host }: { host: WebHost }) {
     {settings.team?.list().map(role => <div className="agent-setting-row" key={role.name}>
       <div><strong>{role.name}</strong><small>{role.readWorkspace ? "工作区只读" : "仅任务内容"} · 最多 {role.maxModelRequests} 次请求</small></div>
       <button className="text-action" onClick={() => { setDraft(role); setEditing(true); setError("") }}>编辑角色</button>
-      <button className="text-action" onClick={() => {
+      <RemoveSetting label="删除角色" name={role.name} onRemove={() => {
         try { settings.removeRole(role.name); if (draft.name === role.name) reset() }
         catch (err) { setError(String(err)) }
-      }}>删除角色</button>
+      }}/>
     </div>)}
   </section>
 }

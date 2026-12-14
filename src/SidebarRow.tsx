@@ -61,11 +61,18 @@ export function useContextMenu<T extends HTMLElement>(openMenu?: (element: T, po
   }
 }
 
-export function SidebarRow({ openMenu, onClick, ...props }: ComponentProps<"button"> & {
+export function SidebarRow({ openMenu, onClick, menuLabel, ...props }: ComponentProps<"button"> & {
+  menuLabel?: string
   openMenu?: (element: HTMLButtonElement, point: MenuPoint) => void
 }) {
   const handlers = useContextMenu(openMenu, onClick)
-  return <button {...props} {...handlers}/>
+  return <><button {...props} {...handlers}/>
+    {menuLabel && openMenu && <button type="button" className="nav-more" disabled={props.disabled}
+      aria-label={menuLabel} aria-haspopup="dialog" onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect()
+        openMenu(event.currentTarget, { x: rect.left, y: rect.bottom + 4 })
+      }}>•••</button>}
+  </>
 }
 
 export function PopupMenu({ point, label, close, children }: {

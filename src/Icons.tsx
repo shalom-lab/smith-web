@@ -1,6 +1,9 @@
 import type { CSSProperties } from "react"
 
 const paths = {
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6",
+  folderPlus: "M3 7V5a2 2 0 0 1 2-2h4l3 4h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7h17M12 11v6m-3-3h6",
+  archive: "M3 4h18v4H3zM5 8v12h14V8M10 12h4",
   eye: "M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12zm13 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   code: "m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18",
   swap: "M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4",

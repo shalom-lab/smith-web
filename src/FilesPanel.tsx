@@ -352,6 +352,10 @@ export function FilesPanel({ host, workspace, project, defaultId, mounts, mount,
           if (errors.length) throw new Error(errors.join("；"))
         })
       }}/>
+      {!readonly && workspace.connected && !operation && <div className="file-quick-actions">
+        <button disabled={busy} onClick={() => void run(() => begin("file", [], ""))}><Icon name="plus" size={14}/>新建</button>
+        <button disabled={busy} onClick={() => { uploadParent.current = ""; input.current?.click() }}>上传</button>
+      </div>}
       {!inline && form}
 
       <div className="sw-file-list" role="group" aria-label="文件列表" tabIndex={0} {...rootMenu}>

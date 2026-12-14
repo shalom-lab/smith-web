@@ -119,7 +119,7 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
   await until(() => contains("已写入 draft.md") && button("draft.md") && !button("停止生成"), "Approved write did not reach A")
   expect(await readText(a, "draft.md") === "Only project A", "Project A was not updated on disk")
   expect(await readText(b, "draft.md") === "original B", "Approval wrote to project B")
-  await click("工作区管理")
+  await click("工作区")
   const panel = () => elements("section.wd-page")[0]
   const selectedRow = () => panel()?.querySelector('.wd-row[aria-expanded="true"]')
   const field = () => panel()?.querySelector('input[aria-label="工作区名称"]')
@@ -129,8 +129,7 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
   setValue(await until(field, "Missing workspace name"), "笔记资料库")
   await click("保存")
   await until(() => selectedRow()?.textContent.includes("笔记资料库"), "Rename did not update the record list")
-  await click("断开文件夹")
-  await until(() => contains("请先解除下方关联") && contains("直接关联"), "Missing session preventing disconnect")
+  await until(() => !button("断开文件夹") && contains("请先解除上方关联") && contains("直接关联"), "Missing session preventing disconnect")
   expect(!button("确认断开"), "A linked directory could be disconnected")
   await click("返回对话")
   await click("返回独立对话")
@@ -151,7 +150,7 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
     await until(() => !button("管理当前对话"), "Fixture chat remained selected after deletion")
   }
   await until(() => button("添加浏览器工作区"), "Fresh chat unexpectedly has a workspace")
-  await click("工作区管理")
+  await click("工作区")
   const localRow = () => panel()?.querySelector('[data-workspace-id="' + workspaceA + '"] .wd-row')
   const local = await until(localRow, "Saved workspace disappeared after reload")
   expect(local.textContent.includes("笔记资料库"), "Rename did not survive reload")

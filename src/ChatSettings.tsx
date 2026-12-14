@@ -93,7 +93,7 @@ export function ChatSettings({ host, session, active, current, point, projects, 
       <button disabled={!idle || !state?.hasMessages} onClick={() => setConfirm("clear")}><Icon name="list" size={15}/>清空历史</button>
       <button className="chat-delete-item" disabled={!idle} onClick={() => setConfirm("delete")}><Icon name="trash" size={15}/>删除对话</button>
       {error && <p role="alert" className="error-bar">{error}</p>}
-    </div> : <div><header><h2 id="chat-settings-title">{moving ? "移动到项目" : point ? confirm === "delete" ? "删除对话" : confirm === "clear" ? "清空历史" : "重命名" : "管理对话"}</h2><button className="icon-button" aria-label="关闭对话管理" disabled={busy} onClick={onClose}><Icon name="x"/></button></header>
+    </div> : <div><header><h2 id="chat-settings-title">{moving ? "移动到项目" : confirm === "delete" ? "删除对话" : confirm === "clear" ? "清空历史" : point ? "重命名" : "管理对话"}</h2><button className="icon-button" aria-label="关闭对话管理" disabled={busy} onClick={onClose}><Icon name="x"/></button></header>
       {moving ? <form onSubmit={e => { e.preventDefault(); void submit("move") }}>
         <label>所属项目<select autoFocus value={target} onChange={e => setTarget(e.target.value)}>
           <option value="">独立对话</option>{projects.filter(p => !p.archived || p.id === session.projectId).map(p =>
@@ -101,16 +101,27 @@ export function ChatSettings({ host, session, active, current, point, projects, 
         </select></label>
         <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={() => setMoving(false)}>返回</button>
           <button className="primary" disabled={busy || target === (session.projectId ?? "")}>确认移动</button></div></form>
-      : confirm ? <><p>{confirm === "delete" ? "永久删除「" + session.title + "」及其聊天历史、计划和会话笔记？工作区文件会保留。"
+      : confirm ? <><p>{confirm === "delete" ? "永久删除「" + session.title + "」及其聊天历史、计划和会话笔记？此操作无法撤销。自带目录将保留在「工作区」中，其他目录不受影响。"
         : "清空「" + session.title + "」的聊天历史？对话、模型设置、计划和会话笔记会保留。"}</p>
         <div className="actions"><button className="secondary" disabled={busy} onClick={() => { setConfirm(null); setError("") }}>返回</button>
           <button className="danger" disabled={busy || !idle} onClick={() => void submit(confirm)}>{confirm === "delete" ? "确认删除" : "确认清空"}</button></div></>
         : <form onSubmit={e => { e.preventDefault(); void submit("rename") }}>
           <label>对话名称<input autoFocus required value={title} onChange={e => setTitle(e.target.value)}/></label>
-          <div className="actions">{point ? <button type="button" className="secondary" onClick={() => setRenaming(false)}>返回</button> : <><button type="button" className="secondary" disabled={busy} onClick={() => setMoving(true)}>移动到项目</button><button type="button" className="secondary" disabled={!idle || busy} onClick={() => void submit("archive")}>{session.archived ? "恢复对话" : "归档对话"}</button><button type="button" className="text-action remove-chat" disabled={busy || !idle}
-            title={idle ? undefined : "完成或停止此轮后可以删除对话"} onClick={() => setConfirm("delete")}>删除对话</button>
-            <button type="button" className="secondary" disabled={busy || !idle || !state?.hasMessages} onClick={() => setConfirm("clear")}>清空历史</button></>}
-            <button className="primary" type="submit" disabled={busy || !title.trim()}>保存名称</button></div></form>}
+          <div className="actions">
+            {point && <button type="button" className="secondary" onClick={() => setRenaming(false)}>返回</button>}
+            <button className="primary" type="submit" disabled={busy || !title.trim()}>保存名称</button>
+          </div>
+          {!point && <div className="chat-management">
+            <button type="button" disabled={busy} onClick={() => setMoving(true)}><Icon name="move" size={16}/>移动到项目</button>
+            <button type="button" disabled={!idle || busy} onClick={() => void submit("archive")}><Icon name="archive" size={16}/>
+              {session.archived ? "恢复对话" : "归档对话"}</button>
+            <small>归档会保留历史和文件，可在侧栏「归档」中恢复。</small>
+            <hr/>
+            <button type="button" disabled={busy || !idle || !state?.hasMessages} onClick={() => setConfirm("clear")}><Icon name="list" size={16}/>清空历史</button>
+            <button type="button" className="delete-action" disabled={busy || !idle} onClick={() => setConfirm("delete")}><Icon name="trash" size={16}/>删除对话</button>
+            <small>清空和删除无法撤销。工作区文件都会保留。</small>
+          </div>}
+        </form>}
       {error && <p role="alert" className="error-bar">{error}</p>}
     </div>}
   </dialog>

@@ -7,6 +7,7 @@ import { unwrap } from "./useChat"
 
 interface Props {
   host: WebHost
+  sessionCount: number
   project?: Project
   onClose(): void
   onChange(created?: Project): Promise<void>
@@ -34,19 +35,19 @@ function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspa
     {changed && <button className="sw-primary" type="submit" disabled={!label.trim()}>保存目录设置</button>}
     {confirm && <div className="sw-confirm"><p>从项目移除「{mount.label}」？文件仍保存在原位置。</p>
       <button type="button" className="sw-secondary" onClick={() => setConfirm(false)}>取消</button>
-      <button type="button" className="sw-danger" onClick={detach}>确认移除目录</button></div>}
+      <button type="button" className="sw-secondary" onClick={detach}>确认移除目录</button></div>}
   </form>
 }
 
-export function ProjectPanel({ host, project, onChange, onClose }: Props) {
+export function ProjectPanel({ host, project, sessionCount, onChange, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
+  const activeMounts = project?.workspaces.filter(m => m.builtIn !== "disabled") ?? []
   const builtIn = project?.workspaces.find(m => m.builtIn)
   const [primary, setPrimary] = useState("none")
   const [mode, setMode] = useState<ProjectWorkspace["mode"]>("read-only")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [archive, setArchive] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [confirm, setConfirm] = useState<"archive" | "delete">()
   async function apply(operation: () => Promise<Project | undefined>, created = false) {
     if (busy) return
     setBusy(true); setError("")
@@ -91,12 +92,12 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
               onChange={() => void apply(async () => unwrap(await (builtIn
                 ? host.projects.updateMount(project.id, builtIn.id, { enabled: builtIn.builtIn !== "enabled" })
                 : host.addProjectWorkspace(project))))}/></label>}
-          {project.archived ? <p>项目已归档。可解除目录关联或恢复项目。</p> : <label className="sw-field">默认工作区
+          {project.archived ? <p>项目已归档。可解除目录关联或恢复项目。</p> : activeMounts.length > 0 && <label className="sw-field">默认工作区
             <select aria-label="默认工作区" value={project.defaultMountId ?? ""} onChange={e => void apply(async () => unwrap(await host.projects.setDefaultMount(project.id, e.target.value || null)))}>
-              <option value="">不设默认目录</option>{project.workspaces.filter(m => m.builtIn !== "disabled").map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+              <option value="">不设默认目录</option>{activeMounts.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
             </select></label>}
           {!project.workspaces.length && <p>暂未关联工作区。</p>}
-          {project.workspaces.filter(m => m.builtIn !== "disabled").map(mount => project.archived ? <div key={mount.id} className="project-root"><strong>{mount.label}</strong><button className="sw-secondary" onClick={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}>解除目录关联</button></div> : <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
+          {activeMounts.map(mount => project.archived ? <div key={mount.id} className="project-root"><strong>{mount.label}</strong><button className="sw-secondary" onClick={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}>解除目录关联</button></div> : <ProjectWorkspaceEditor key={JSON.stringify([mount.id, mount.label, mount.mode])} mount={mount}
             primary={mount.id === project.defaultMountId}
             save={(label, access) => void apply(async () => unwrap(await host.projects.updateMount(project.id, mount.id,
               { ...(label !== mount.label && { label }), ...(access !== mount.mode && { mode: access }) })))}
@@ -110,18 +111,22 @@ export function ProjectPanel({ host, project, onChange, onClose }: Props) {
             })}><Icon name="plus" size={16}/>添加本地目录</button>
           </div>}
         </section>
-        {project.archived ? <button className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.restore(project.id)))}>恢复项目</button> : archive ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
-          <button type="button" className="sw-secondary" onClick={() => setArchive(false)}>取消</button>
-          <button type="button" className="sw-danger" onClick={() => void apply(async () => unwrap(await host.projects.archive(project.id)))}>确认归档</button>
-        </div> : <button type="button" className="sw-link" onClick={() => setArchive(true)}>归档项目</button>}
-        {deleting ? <div className="sw-confirm"><p>删除项目记录？请先移出或删除关联会话，工作区文件会保留。</p>
-          <button className="sw-secondary" onClick={() => setDeleting(false)}>取消</button>
+        <section className="lifecycle"><h3>归档与恢复</h3>
+        <p>保留项目文件和 {sessionCount} 个对话，归档后仅供查阅。</p>
+        {project.archived ? <button className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.restore(project.id)))}>恢复项目</button> : confirm === "archive" ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
+          <button type="button" className="sw-secondary" onClick={() => setConfirm(undefined)}>取消</button>
+          <button type="button" className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.archive(project.id)))}>确认归档</button>
+        </div> : <button type="button" className="sw-link" onClick={() => setConfirm("archive")}>归档项目</button>}
+        </section>
+        <section className="lifecycle destructive"><h3>永久删除</h3>
+        {sessionCount > 0 ? <p>项目中还有 {sessionCount} 个对话。请先移出或删除项目中的会话，包括已归档的对话。</p> : confirm === "delete" ? <div className="sw-confirm"><p>永久删除「{project.name}」？工作区文件会保留，项目记录无法恢复。</p>
+          <button className="sw-secondary" onClick={() => setConfirm(undefined)}>取消</button>
           <button className="sw-danger" onClick={async () => {
             setBusy(true); setError("")
             try { unwrap(await host.projects.delete(project.id)); await onChange(); onClose() }
             catch (err) { setError(err instanceof Error ? err.message : String(err)) }
             finally { setBusy(false) }
-          }}>确认删除项目</button></div> : <button className="sw-link" onClick={() => setDeleting(true)}>删除项目</button>}
+          }}>确认删除项目</button></div> : <button className="sw-link" onClick={() => setConfirm("delete")}>删除项目</button>}</section>
       </>}
       {error && <p className="sw-error" role="alert">{error}</p>}
     </fieldset>

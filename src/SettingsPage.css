@@ -35,3 +35,13 @@
 .agent-settings form .agent-check { display: flex; align-items: center; gap: 8px }
 .agent-settings input[type=checkbox] { accent-color: #648747 }
 .agent-settings form button + button { margin-left: 12px }
+
+.settings-nav a { padding: 10px 12px; border-radius: 9px; font-size: 14px; }
+.settings-nav a[aria-current] { background: #e1efd8; font-weight: 600; }
+.settings-content { border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px,2.2vw,32px); background: var(--surface); box-shadow: 0 4px 20px #172c2108; }
+@media (max-width: 760px) { .settings-nav a { padding: 7px 9px; font-size: 13px; } }
+
+.agent-setting-row .confirm-setting { display: flex; flex: 1 1 100%; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 10px; background: #fff7f3; }
+.confirm-setting span { margin-right: auto; overflow-wrap: anywhere; }
+.agent-settings :is(input,textarea,select) { max-width: 100%; }
+.sw-panel-body, .agent-settings form label { min-width: 0; }

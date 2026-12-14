@@ -1,4 +1,16 @@
 export async function verifySidebar({ frame, doc, button, click, reload, expect, until }) {
+  function checkFooter() {
+    const items = [...doc().querySelectorAll(".sidebar-foot > button")]
+    expect(items.map(item => item.textContent).join("/") === "归档/工作区/设置", "Unexpected sidebar footer labels")
+    const first = items[0].getBoundingClientRect()
+    expect(first.width > 0 && items.every(item => {
+      const rect = item.getBoundingClientRect()
+      const icon = item.querySelector("svg").getBoundingClientRect()
+      return rect.top === first.top && Math.abs(rect.width - first.width) < 1 &&
+        Math.abs(icon.left + icon.width / 2 - rect.left - rect.width / 2) < 1
+    }), "Sidebar footer must have three equal columns with centered icons")
+  }
+  checkFooter()
   const toggle = button("收起左侧栏")
   const navigation = doc().getElementById(toggle.getAttribute("aria-controls"))
   expect(navigation?.getBoundingClientRect().width > 0 && toggle.getAttribute("aria-expanded") === "true",
@@ -27,6 +39,7 @@ export async function verifySidebar({ frame, doc, button, click, reload, expect,
   frame.style.width = "390px"
   await click("打开导航")
   await until(() => button("打开导航")?.getAttribute("aria-expanded") === "true", "Phone drawer did not open")
+  checkFooter()
   await click("收起导航")
   await until(() => button("打开导航")?.getAttribute("aria-expanded") === "false", "Phone drawer did not close")
   await click("展开工作区")

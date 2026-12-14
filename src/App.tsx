@@ -20,6 +20,12 @@ import { ProjectPanel } from "./ProjectPanel"
 import type { ToolScope } from "smith-agent-harness/interfaces"
 import { countConversationProgress, type Project, type SessionMeta, type SessionWorkspace } from "smith-agent-harness"
 
+function currentPage() {
+  if (location.hash.startsWith("#settings")) return "settings"
+  if (location.hash === "#archive") return "archive"
+  return location.hash === "#workspaces" ? "workspaces" : ""
+}
+
 const WorkspacePage = lazy(() => import("./WorkspacePanel"))
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
@@ -35,11 +41,9 @@ function Welcome({ onPick, demo }: { onPick: (text: string, needsWorkspace?: boo
       <div className="hero-info">
         <div className="hero-mode"><i/>{demo ? "本地演示模式" : "模型对话模式"}</div>
         <h1 id="welcome-title">你好，我是 <b>Smith<span>.</span></b></h1>
-        <p>{demo ? "试试制定计划、交互提问，或在工作区写一份文件。" : "告诉我你想完成什么，我们一起从第一步开始。"}</p>
+        <p>{demo ? "选个任务试试，或直接告诉我你的想法。" : "告诉我你想完成什么，我们一起从第一步开始。"}</p>
       </div>
-      <div className="hero-art" aria-hidden="true"><i className="orbit outer"/><i className="orbit inner"/>
-        <i className="cross horizontal"/><i className="cross vertical"/><span className="portrait-frame"/><img src={logo} alt=""/>
-      </div>
+      <img className="hero-art" aria-hidden="true" alt="" src={import.meta.env.BASE_URL + "smith-hills.svg"}/>
     </section>
     <section className="starters" aria-labelledby="starter-title"><h2 id="starter-title">从一个任务开始</h2>
       <div className="starter-grid">{starters.map(item => <button className="starter" key={item.title} onClick={() => onPick(item.prompt, item.needsWorkspace)}>
@@ -92,7 +96,8 @@ export default function App() {
       })
     }
   }, [id, entry, view.history, loading, setDrafts])
-  const [archives, setArchives] = useState(false)
+  const [archiveError, setArchiveError] = useState("")
+  const [query, setQuery] = useState("")
   const [sidebar, setSidebar] = useState(false)
   const [narrowNavigation, setNarrowNavigation] = useState(() => matchMedia(navigationBreakpoint).matches)
   const [desktopCollapsed, setDesktopCollapsed] = useState(() => layoutPreference(collapsedNavigationKey))
@@ -104,11 +109,12 @@ export default function App() {
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
-  const [page, setPage] = useState(() => location.hash.startsWith("#settings") ? "settings" : location.hash === "#workspaces" ? "workspaces" : "")
+  const [page, setPage] = useState(currentPage)
+  const archives = page === "archive"
   const workspacePage = page === "workspaces"
   const settingsPage = page === "settings"
   useEffect(() => {
-    const navigate = () => { setPage(location.hash.startsWith("#settings") ? "settings" : location.hash === "#workspaces" ? "workspaces" : ""); setPanel(null); setSidebar(false) }
+    const navigate = () => { setArchiveError(""); setPage(currentPage()); setPanel(null); setSidebar(false) }
     window.addEventListener("hashchange", navigate)
     return () => window.removeEventListener("hashchange", navigate)
   }, [])
@@ -175,7 +181,7 @@ export default function App() {
   const scopeId = id ?? projectId
   const mount = mounts.find(m => m.id === (mountChoice?.scopeId === scopeId ? mountChoice?.mountId : undefined)) ?? mounts.find(m => m.id === defaultId) ?? mounts[0]
   const workspaceId = mount?.workspaceId
-  const filesOpen = Boolean(workspaceId && !projectClosed && !session?.unreadable && !workspacePage && !settingsPage && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel))
+  const filesOpen = Boolean(workspaceId && !projectClosed && !session?.unreadable && !page && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel))
   const [physical, setPhysical] = useState<WebWorkspace>()
   const [openError, setOpenError] = useState("")
   const [retry, setRetry] = useState(0)
@@ -223,15 +229,15 @@ export default function App() {
     rememberLayout(collapsedNavigationKey, !desktopCollapsed)
   }
   function choose(target: string | null, projectId?: string) {
-    if (workspacePage || settingsPage) showWorkspacePage(false)
+    if (page) showWorkspacePage(false)
     chat.select(target, projectId)
     setSidebar(false)
     setModelMenu(false)
     atBottom.current = true
   }
   function newChat() {
-    setArchives(false)
-    choose(null, projectClosed ? undefined : projectId)
+    setQuery("")
+    choose(null)
   }
   function showSettings() {
     location.hash = "settings/models"
@@ -402,32 +408,36 @@ export default function App() {
     finally { setSwitchingModel(false) }
   }
   function sessionList(rows: SessionMeta[]) {
-    return <ul>{rows.map(row => <li key={row.id}><SidebarRow openMenu={(element, point) => manage(row.id, element, point)} onMouseDown={rememberCaret}
+    return <ul>{rows.map(row => <li key={row.id}><SidebarRow menuLabel={"对话选项：" + row.title} openMenu={(element, point) => manage(row.id, element, point)} onMouseDown={rememberCaret}
       title={row.title} aria-current={row.id === id ? "page" : undefined} className={"nav-item" + (row.id === id ? " selected" : "")}
       onClick={() => choose(row.id)} disabled={!host || chat.creating}><Icon name="chat" size={15}/><span>{row.title}</span>
       {row.deleting ? <small className="chat-unreadable">待清理</small> : row.unreadable && <small className="chat-unreadable">读取失败</small>}</SidebarRow></li>)}</ul>
   }
+  const matches = (name: string) => name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
   const byProject = new Map<string | undefined, SessionMeta[]>()
   for (const row of chat.sessions) {
-    if (row.archived && !archives) continue
+    if (row.archived || !matches(row.title)) continue
     const group = byProject.get(row.projectId)
     if (group) group.push(row)
     else byProject.set(row.projectId, [row])
   }
   const independent = byProject.get(undefined) ?? []
+  const projects = chat.projects.filter(item => !item.archived && (matches(item.name) || byProject.has(item.id)))
   const archived = chat.projects.filter(item => item.archived)
   const archivedIds = new Set(archived.map(item => item.id))
   const archivedChats = chat.sessions.filter(row => row.archived && !archivedIds.has(row.projectId ?? ""))
   const missing = [...byProject.keys()].filter(key => key && !chat.projects.some(item => item.id === key))
   function projectGroup(item: Project) {
     return <div key={item.id} className="project-group">
-      <div className="project-row"><SidebarRow openMenu={(el, point) => { managementTrigger.current = el; setProjectMenu({ id: item.id, point }) }} type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
-        disabled={chat.creating} title={item.name} onClick={() => item.archived ? manageProject(item.id) : choose(null, item.id)}>
+      <div className="project-row"><SidebarRow menuLabel={"项目选项：" + item.name} openMenu={(el, point) => { managementTrigger.current = el; setProjectMenu({ id: item.id, point }) }} type="button" className={"nav-item" + (item.id === projectId ? " selected" : "")}
+        disabled={chat.creating} title={item.name} onClick={() => choose(null, item.id)}>
         <Icon name="folder" size={15}/><span>{item.name}</span></SidebarRow>
+        <button type="button" className="project-add" aria-label={"在" + item.name + "中新建对话"} title="在项目中新建对话"
+          disabled={chat.creating} onClick={() => { setQuery(""); choose(null, item.id) }}><Icon name="plus" size={16}/></button>
       </div>{sessionList(byProject.get(item.id) ?? [])}
     </div>
   }
-  return <ColumnLayout enabled={wideFiles && !workspacePage && !settingsPage} navigationVisible={navigationVisible} onSettings={showSettings}><div className="app-shell">
+  return <ColumnLayout enabled={wideFiles && !page} navigationVisible={navigationVisible} onSettings={showSettings}><div className="app-shell">
     {drawerOpen && <button className="scrim" tabIndex={-1} aria-label="关闭导航" onClick={() => setSidebar(false)}/>}
     <aside id="workspace-navigation" className={"sidebar" + (drawerOpen ? " open" : "")} ref={drawer} aria-label="工作区导航"
       hidden={!narrowNavigation && desktopCollapsed} inert={!navigationVisible}
@@ -436,29 +446,21 @@ export default function App() {
         <span className="brand-name">Smith<span>.</span></span>
         <button className="mobile-close icon-button" aria-label="收起导航" onClick={() => setSidebar(false)}><Icon name="x"/></button>
       </header>
-      <div className="nav-main"><button className="new-chat" disabled={!host || chat.creating} onClick={newChat}>
-        <Icon name="plus" size={19}/>新对话</button></div>
-      <section className="history-nav">{archives ? <>
-        <button className="nav-item" aria-label="返回全部对话" onClick={() => setArchives(false)}>← 返回全部对话</button>
-        <h2 className="project-nav-heading">已归档项目 · {archived.length}</h2>
-        {archived.map(projectGroup)}
-        <h2 className="project-nav-heading">已归档对话 · {archivedChats.length}</h2>
-        {sessionList(archivedChats)}
-        {!archived.length && !archivedChats.length && <p className="empty-sessions">暂无归档</p>}
-      </> : <><h2 className="project-nav-heading">项目
-        <button type="button" aria-label="新建项目" title="新建项目" disabled={!host || chat.creating}
-          onClick={() => manageProject()}><Icon name="plus" size={14}/></button></h2>
-        {chat.projects.filter(item => !item.archived).map(projectGroup)}
-        <h2 className="project-nav-heading">独立对话<button type="button" disabled={!host || chat.creating} title="新建独立对话"
-          aria-label="新建独立对话" onClick={() => choose(null)}><Icon name="plus" size={14}/></button></h2>
-        {independent.length ? sessionList(independent) : <p className="empty-sessions">{loading ? "正在读取…" : "还没有对话"}</p>}
+      <div className="nav-main">
+        <button className="new-chat" disabled={!host || chat.creating} onClick={newChat}><Icon name="pen" size={17}/>新对话</button>
+        <button className="new-project" disabled={!host || chat.creating} onClick={() => { setQuery(""); manageProject() }}><Icon name="folderPlus" size={17}/>新建项目</button>
+      </div>
+      <label className="nav-search"><Icon name="search" size={16}/><input type="search" aria-label="搜索项目和对话" placeholder="搜索项目和对话" value={query} onChange={e => setQuery(e.target.value)}/></label>
+      <section className="history-nav">
+        {projects.length > 0 && <><h2 className="project-nav-heading">项目</h2>{projects.map(projectGroup)}</>}
+        <h2 className="project-nav-heading">独立对话</h2>
+        {independent.length ? sessionList(independent) : <p className="empty-sessions">{loading ? "正在读取…" : query ? "没有匹配的独立对话" : "发送第一条消息后，对话会出现在这里。"}</p>}
         {missing.length > 0 && <><h2>所属项目不可用</h2>
           {missing.map(key => <div key={key}>{sessionList(byProject.get(key) ?? [])}</div>)}</>}
-      </>}
       </section>
       <div className="sidebar-foot">
-        <button className={"nav-item" + (archives ? " selected" : "")} aria-pressed={archives} onClick={() => setArchives(!archives)}><Icon name="list"/>归档</button>
-        <button className={"nav-item" + (workspacePage ? " selected" : "")} aria-current={workspacePage ? "page" : undefined} disabled={!host} onClick={() => showWorkspacePage(true)}><Icon name="folder"/>工作区管理</button>
+        <button className={"nav-item" + (archives ? " selected" : "")} aria-current={archives ? "page" : undefined} onClick={() => { location.hash = "archive"; setSidebar(false) }}><Icon name="archive"/>归档</button>
+        <button className={"nav-item" + (workspacePage ? " selected" : "")} aria-current={workspacePage ? "page" : undefined} disabled={!host} onClick={() => showWorkspacePage(true)}><Icon name="folder"/>工作区</button>
         <button className={"nav-item" + (settingsPage ? " selected" : "")} aria-current={settingsPage ? "page" : undefined} disabled={!host} onClick={showSettings}><Icon name="settings"/>设置</button>
         <div className="local-profile"><span className="profile-icon"><Icon name="terminal" size={17}/></span>
           <span><strong>{project?.name ?? mount?.label ?? "独立对话"}</strong><small>{projectId && !project ? "项目不可用" : projectClosed ? "已归档" : project ? "项目工作区" : workspaceId?.startsWith("directory-") ? "本地文件夹" : workspaceId ? "浏览器存储" : "未关联工作区"}</small></span></div>
@@ -467,19 +469,43 @@ export default function App() {
     <ChatColumn inert={drawerOpen}><header className="workspace-header">
       <div className="headline"><button type="button" ref={openDrawer} className="navigation-toggle icon-button" aria-label={navigationLabel}
         title={navigationLabel} aria-expanded={navigationVisible} aria-controls="workspace-navigation" onClick={toggleNavigation}><Icon name="panel"/></button>
-        {workspacePage || settingsPage ? <strong>{settingsPage ? "设置" : "工作区管理"}</strong> : <><span className="workspace-label" title={project?.name}>{projectId ? project?.name ?? "项目不可用" : "独立对话"}</span>
+        {page ? <strong>{settingsPage ? "设置" : archives ? "归档" : "工作区"}</strong> : <><span className="workspace-label" title={project?.name}>{projectId ? project?.name ?? "项目不可用" : "独立对话"}</span>
         <i>/</i>{session ? <button className="chat-title" aria-label="管理当前对话" aria-haspopup="dialog" title="管理当前对话" onClick={e => manage(session.id, e.currentTarget)}>
           <strong>{session.title}</strong><Icon name="chevron" size={12}/></button> : <strong>新对话</strong>}</>}</div>
-      {workspacePage || settingsPage ? <button className="tools-trigger" onClick={() => showWorkspacePage(false)}>返回对话</button> : <div className="header-actions">
+      {page ? <button className="tools-trigger" onClick={() => showWorkspacePage(false)}>返回对话</button> : <div className="header-actions">
         <button className="tools-trigger chat-workspace-trigger" disabled={!canAddWorkspace} aria-label="对话工作区" title="对话工作区" onClick={() => showPanel("workspace")}><Icon name="folder" size={16}/><span>工作区</span></button>
-        <button className="tools-trigger" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/>可用工具</button>
+        <button className="tools-trigger catalog-trigger" aria-label="可用工具" title="可用工具" disabled={!host} onClick={() => showPanel("tools")}><Icon name="tools" size={16}/><span>可用工具</span></button>
         <button type="button" ref={fileTrigger} className="navigation-toggle workspace-toggle icon-button" disabled={workspaceId ? !host || projectClosed : !canAddWorkspace}
           aria-label={filesLabel} title={workspaceId ? filesLabel : "创建浏览器工作区并关联当前对话"} aria-expanded={filesOpen} aria-controls={workspaceId ? "workspace-files" : undefined}
           aria-haspopup={wideFiles ? undefined : "dialog"}
           onClick={() => workspaceId ? showFiles(!filesOpen) : void addFiles()}><Icon name="panelRight"/></button>
       </div>}
     </header>
-    {workspacePage ? host && <Suspense fallback={<p className="loading" role="status">正在读取…</p>}><WorkspacePage host={host} sessions={chat.sessions} projects={chat.projects} selected={mount?.workspaceId ?? workspaceId}
+    {archives ? <section className="archive-page">
+      <div><h1>归档</h1><p>归档保留历史和文件。恢复项目时，单独归档的对话仍会留在这里。</p>
+      <h2>已归档项目 · {archived.length}</h2>
+      {archived.map(item => {
+        const children = chat.sessions.filter(row => row.projectId === item.id)
+        return <article key={item.id}><div className="archive-row"><Icon name="folder"/>
+          <strong>{item.name}</strong><button className="secondary" onClick={() => manageProject(item.id)}>管理项目</button></div>
+          {children.length > 0 && <details><summary>查看 {children.length} 个对话</summary>
+            {children.map(row => <button className="archive-chat" key={row.id} onClick={() => choose(row.id)}>{row.title}</button>)}</details>}
+        </article>
+      })}
+      <h2>已归档对话 · {archivedChats.length}</h2>
+      {archivedChats.map(row => <article className="archive-row" key={row.id}><Icon name="chat"/>
+        <button className="archive-chat" onClick={() => choose(row.id)}>{row.title}</button>
+        <button className="secondary" onClick={e => manage(row.id, e.currentTarget)}>管理对话</button>
+        <button className="primary" onClick={async () => {
+          if (!host) return
+          setArchiveError("")
+          const result = await host.chats.restore(row.id)
+          if (!result.ok) setArchiveError(result.msg)
+          else { await chat.refresh(); choose(row.id) }
+        }}>恢复对话</button></article>)}
+      {!archived.length && !archivedChats.length && <p>暂无归档。可以在项目设置或对话菜单中归档。</p>}
+      {archiveError && <p role="alert">{archiveError}</p>}</div>
+    </section> : workspacePage ? host && <Suspense fallback={<p className="loading" role="status">正在读取…</p>}><WorkspacePage host={host} sessions={chat.sessions} projects={chat.projects} selected={mount?.workspaceId ?? workspaceId}
       openProject={manageProject} openSession={choose}/></Suspense> : settingsPage ? host && settings && <SettingsPage host={host} settings={settings}/> : <><div className="scroll-area" ref={streamBox} onScroll={e => { const box = e.currentTarget; atBottom.current = box.scrollHeight-box.scrollTop-box.clientHeight < 80 }}>
       <div className={"flow" + (welcome ? " welcome-flow" : "")}>
         {loading && !live && <p className="loading" role="status">正在读取对话…</p>}
@@ -488,7 +514,7 @@ export default function App() {
             if (!host) return
             const result = session.archived ? await host.chats.restore(session.id) : await host.chats.setProject(session.id, null)
             if (!result.ok) chat.setError(result.msg)
-            else { setArchives(false); await chat.refreshSession(session.id) }
+            else { await chat.refreshSession(session.id) }
           }}>{session.archived ? "恢复对话" : "移回独立对话"}</button>}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
         {welcome && <Welcome demo={demo} onPick={(text, needsWorkspace) => { if (needsWorkspace && !workspaceId && canAddWorkspace) void addFiles(text); else setDraft(text); input.current?.focus() }}/>}
@@ -570,16 +596,16 @@ export default function App() {
           historyTail={last?.id}/></div>
     </div></div></>}</ChatColumn>
     {panel === "workspace" && host && <ChatWorkspace host={host} session={session} mounts={mounts} defaultId={defaultId}
-      add={attachFiles} close={() => setPanel(null)} manage={() => showWorkspacePage(true)}
+      sessions={chat.sessions} projects={chat.projects} add={attachFiles} close={() => setPanel(null)} manage={() => showWorkspacePage(true)}
       refresh={async () => { setMountChoice(undefined); await chat.refresh() }}/> }
-    {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject}
+    {panel === "project" && host && <ProjectPanel key={managedProject?.id ?? "new"} host={host} project={managedProject} sessionCount={chat.sessions.filter(row => row.projectId === managedProjectId).length}
       onClose={() => setPanel(null)} onChange={async created => {
         await chat.projectChanged()
         if (created) choose(null, created.id)
       }}/>}
     {filesOpen && !workspace && openError && <aside className="sw-panel"><p role="alert">{openError}</p>
       <button className="secondary" onClick={() => setRetry(n => n + 1)}>重试打开</button></aside>}
-    {!workspacePage && host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
+    {host && workspace && <FilesPanel key={workspace.id} host={host} workspace={workspace}
       tabCache={fileTabs.current} docked={wideFiles} open={filesOpen} onClose={() => showFiles(false)} switching={chat.creating}
       project={project} defaultId={defaultId} mounts={mounts} mount={mount} onSelectMount={mountId => { if (scopeId) setMountChoice({ scopeId, mountId }) }}
       onOpenDirectory={chat.startWorkspaceChat} onBrowserWorkspace={() => choose(null)}/>}

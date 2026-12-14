@@ -61,7 +61,8 @@ export function FileTree(props: Props) {
   if (error) return <p role="alert">{error}</p>
   if (!entries) return <p>正在读取文件…</p>
   const inline = props.inline?.parent === directory ? props.inline : undefined
-  if (!entries.length && !inline) return <p>{directory || workspace.kind === "directory" ? "此目录为空。" : "工作区里还没有文件。"}</p>
+  if (!entries.length && !inline) return directory ? <p>此目录为空。</p> :
+    <div className="empty-file-tree"><Icon name="folder" size={30}/><p>{workspace.kind === "directory" ? "此目录为空。" : "工作区里还没有文件。"}</p></div>
   return <ul>{inline && !inline.path && <li>{inline.form}</li>}{entries.map(entry => {
     const folder = entry.kind === "directory"
     const open = folder && props.expanded.has(entry.path)
