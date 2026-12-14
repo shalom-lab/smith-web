@@ -19,3 +19,19 @@
   .settings-page { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 18px }
   .settings-nav { flex-direction: row; flex-wrap: wrap }
 }
+
+.agent-settings { font-size: 14px; min-width: 0 }
+.agent-settings > p, .agent-setting-row small { color: var(--muted); line-height: 1.6; font-size: 13px }
+.agent-settings [role=alert] { color: #a23626; overflow-wrap: anywhere }
+.agent-setting-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border-bottom: 1px solid var(--line); padding: 14px 0 }
+.agent-setting-row > div { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere }
+.agent-setting-row small { display: block; margin-top: 3px }
+.agent-settings :is(input:not([type=checkbox]), textarea, select) { padding: 8px 10px; min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: inherit; font: inherit }
+.agent-settings .text-action { font-size: 13px }
+.agent-settings form { display: grid; gap: 14px; margin-block: 20px; max-width: 560px }
+.agent-settings form label { display: grid; gap: 6px }
+.agent-settings form > button { justify-self: start }
+.agent-settings form textarea { resize: vertical; min-height: 6em }
+.agent-settings form .agent-check { display: flex; align-items: center; gap: 8px }
+.agent-settings input[type=checkbox] { accent-color: #648747 }
+.agent-settings form button + button { margin-left: 12px }

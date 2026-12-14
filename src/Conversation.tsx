@@ -16,8 +16,10 @@ export function TextMessage({ user, text, progress }: { user?: boolean; text: st
 
 function ToolRecord({ call, result }: { call: ToolCall; result?: Result<unknown> }) {
   const [open, setOpen] = useState(false)
+  const delegated = call.name === "spawn_agent" && call.args && typeof call.args === "object" && "role" in call.args
+    ? String(call.args.role) : undefined
   return <details className="tool-record" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="terminal" size={14}/><code>{call.name}</code>
+    <summary><Icon name="terminal" size={14}/><code>{delegated ? "委派给 " + delegated : call.name}</code>
       <span>{result ? (result.ok ? "已完成" : "未完成") : "等待结果"}</span><Icon name="chevron" size={13}/></summary>
     {open && <><pre>{JSON.stringify(call.args,null,2)}</pre>
       {result && <pre>{result.ok ? JSON.stringify(result.data,null,2) : result.msg}</pre>}</>}

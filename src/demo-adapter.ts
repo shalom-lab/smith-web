@@ -3,6 +3,8 @@ import { success, type LLMAdapter, type ModelRequest, type Reply, type Result } 
 function response(content: string): Result<Reply> { return success({ role: "assistant", content }) }
 
 function toolFor(input: string) {
+  const remote = /^调用\s+(mcp__\S+)(?:\s+([\s\S]+))?$/.exec(input)
+  if (remote) return { name: remote[1], args: JSON.parse(remote[2] ?? "{}") }
   const write = /^(?:写入|write)\s+([^\n]+)\r?\n([\s\S]*)$/i.exec(input)
   if (write) return { name: "write_file", args: { path: write[1].trim(), text: write[2], expectedRevision: null } }
   const read = /^(?:读取|read)\s+(.+)$/i.exec(input)
@@ -29,6 +31,12 @@ export const demoAdapter: LLMAdapter = {
   async generate({ messages, tools }, signal) {
     signal.throwIfAborted()
     const last = messages.at(-1)
+    if (last?.role === "user" && tools.some(tool => tool.name === "spawn_agent")) {
+      const delegate = /^委派\s+(\S+)\s+([\s\S]+)$/.exec(last.content.trim())
+      if (delegate) return success({ role: "assistant", content: "", calls: [{
+        id: crypto.randomUUID(), name: "spawn_agent", args: { role: delegate[1], task: delegate[2] }
+      }] })
+    }
     if (last?.role === "tool") {
       if (!last.result.ok) return response("工具返回：" + last.result.msg)
       const call = findCall(messages, last.callId)
@@ -40,6 +48,9 @@ export const demoAdapter: LLMAdapter = {
       }
       if (name === "write_file" && data && typeof data === "object" && "path" in data)
         return response("已写入 " + String(data.path) + "。可以在工作区文件面板打开它。")
+      if (name?.startsWith("mcp__")) return response(JSON.stringify(data))
+      if (name === "spawn_agent" && data && typeof data === "object" && "text" in data && "agentId" in data)
+        return response(String(data.agentId) + " 返回了报告。\n\n" + String(data.text))
       if (name === "plan") {
         const args = call?.args
         if (args && typeof args === "object" && "action" in args && args.action === "read") {
@@ -58,7 +69,9 @@ export const demoAdapter: LLMAdapter = {
       if (name !== "expand_tool") return response("工具已执行。")
     }
     const user = [...messages].reverse().find(msg => msg.role === "user")
-    const tool = toolFor(user?.content.trimStart() ?? "")
+    let tool
+    try { tool = toolFor(user?.content.trimStart() ?? "") }
+    catch { return response("工具参数需要使用 JSON 格式。") }
     if (!tool) return response("本地演示可以实际调用 Smith 的工具。输入「计划」生成任务计划，输入「读取 文件名」读取工作区文件，或输入「写入 文件名」并在下一行填写内容。输入「提问」可以体验交互问答。")
     const call = tools.some(entry => entry.name === tool.name) ? tool : { name: "expand_tool", args: { name: tool.name } }
     return success({ role: "assistant", content: "", calls: [{ ...call, id: crypto.randomUUID() }] })

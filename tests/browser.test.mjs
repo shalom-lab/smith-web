@@ -184,6 +184,7 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
     }
   })
 
+  let remoteCalls = 0
   let apiOrigin
   const site = createServer(async (req, res) => {
     const path = new URL(req.url, "http://localhost").pathname
@@ -195,6 +196,23 @@ test("Smith Web restores chats and approvals, migrates old settings and routes e
       } else if (["/browser-flow.js", "/recovery-flow.js", "/layout-flow.js", "/workspace-flow.js", "/project-flow.js"].includes(path)) {
         res.setHeader("Content-Type", "text/javascript; charset=utf-8")
         res.end(await readFile(new URL("." + path, import.meta.url)))
+      } else if (path === "/fixture-mcp" && req.method === "POST") {
+        assert.equal(req.headers.authorization, "Bearer temporary-mcp-token")
+        const { method, id, params } = JSON.parse(await readBody(req))
+        if (method === "notifications/initialized") { res.writeHead(202).end(); return }
+        let result
+        if (method === "initialize") result = { protocolVersion: "2025-06-18", capabilities: { tools: {} } }
+        else if (method === "tools/list") result = { tools: [{ name: "lookup", inputSchema: { type: "object" } }] }
+        else {
+          assert.equal(method, "tools/call")
+          assert.deepEqual(params, { name: "lookup", arguments: { value: 7 } })
+          assert.equal(++remoteCalls, 1)
+          result = { content: [{ type: "text", text: "verified remote response" }] }
+        }
+        res.setHeader("Content-Type", "application/json")
+        res.end(JSON.stringify({ jsonrpc: "2.0", id, result }))
+      } else if (path === "/fixture-calls") {
+        res.end(String(remoteCalls))
       } else if (path === "/api-origin") {
         res.end(apiOrigin)
       } else if (path === "/catalog-started") {

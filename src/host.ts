@@ -3,8 +3,9 @@ import {
   PlanStore, ProjectManager, PromptManager, SessionHistoryReader, SessionNotes, Smith, StoredLogs, attachLogger,
   StoredProjects, StoredSessionDirectory, StoredSessions, registerDiagnosticsTool, registerSessionFileTools, registerHistoryTools, registerNoteTools,
   registerPlanTool, registerPromptPresetTools, registerStatusTool, failure, success,
-  type Grant, type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
+  type ModelBinding, type InputRoute, type Project, type ProjectWorkspaceMode, type Result, type SmithOptions
 } from "smith-agent-harness"
+import { AgentSettings } from "./agent-settings"
 import { demoAdapter } from "./demo-adapter"
 import { WebWorkspaces, type WebWorkspace } from "./workspaces"
 import { BrowserModelSettings, modelProtocol, webAdapter, type ProviderConnectionInput, type WebProvider, type WebSettingsInput } from "./model-settings"
@@ -75,9 +76,12 @@ export async function openWebHost() {
     const project = all.data.find(p => p.workspaces.some(m => m.workspaceId === id))
     return project ? failure("工作区仍被项目「" + project.name + "」使用", 409) : success(undefined)
   })
+  const agentSettings = new AgentSettings()
   const runtimes = new Map<string, Smith>()
   function releaseSession(id: string) {
-    runtimes.get(id)?.close()
+    const instance = runtimes.get(id)
+    if (instance) agentSettings.mcp.detach(instance.registry)
+    instance?.close()
     runtimes.delete(id)
   }
   const detachSessionCleanup = events.subscribe(event => {
@@ -86,6 +90,7 @@ export async function openWebHost() {
   const logs = new StoredLogs(store, owner)
   const detachLogger = attachLogger(events, new DiagnosticLogger(logs))
   function closeHost() {
+    agentSettings.close()
     detachSessionCleanup()
     detachLogger()
     workspaces.close()
@@ -138,22 +143,21 @@ export async function openWebHost() {
       unwrap(registerPromptPresetTools(registry, presets))
       unwrap(registerStatusTool(registry))
       unwrap(registerDiagnosticsTool(registry, logs))
+      unwrap(agentSettings.mcp.attach(registry))
       runtimes.set(sessionId, smith)
       return smith
     }
-    const grants = new Map<string, Grant>()
-    for (const name of ["list_mounts", "list_files", "read_file", "search_history", "read_message", "list_notes", "read_note", "plan",
-      "list_prompt_presets", "read_prompt_preset", "report_status", "read_diagnostics"])
-      grants.set(name, "discoverable")
-    for (const name of ["write_file", "edit_file", "save_note"])
-      grants.set(name, { visibility: "discoverable", permission: "ask" })
-
     function open(sessionId: string, requireExisting: boolean, expectedModel?: InputRoute) {
       const content = "用 list_mounts 查看本次任务可用的目录及权限。路径相对于所选目录，可用 mountId 指定目录。"
-      return smithFor(sessionId).open({ sessionId, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
+      const smith = smithFor(sessionId)
+      const grants = agentSettings.mcp.grantsFor(smith.registry, agentSettings.grants)
+      return smith.open({ sessionId, systemPrompt: prompt, contextSections: [{ kind: "workspace", content }],
+        delegation: agentSettings.team.delegation(smith, sessionId, grants, expectedModel),
         grants, requireExisting, expectedModel, captureToolScope: () => chats.workspaces.snapshot(sessionId) })
     }
     return {
+      agentSettings,
+      configurableTools: () => smithFor("draft-preview").registry.list().filter(tool => agentSettings.grants.get(tool.name)),
       smith: { events, sessions }, chats, notes, plans, presets, projects, workspaces: workspaces.records,
       listWorkspaceRecords: () => workspaces.listRecords(),
       createWorkspace: (name: string) => name.trim() ? workspaces.create(name.trim())
