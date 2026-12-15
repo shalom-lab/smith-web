@@ -82,7 +82,14 @@ export function useChat() {
     const rows = unwrap(chatResult)
     const catalog = unwrap(projectResult)
     if (version !== directoryRevision.current) return
-    h.retainSessions(new Set(rows.map(row => row.id)))
+    const ids = new Set(rows.map(row => row.id))
+    h.retainSessions(ids)
+    // A read-error refresh can supersede a cross-window deletion notification.
+    // Reconcile the selection with whichever directory result actually wins.
+    if (selected.current && !ids.has(selected.current)) {
+      select(h, null)
+      setError("此对话已在其他窗口删除。")
+    }
     setSessions(rows)
     setProjects(catalog)
     unreadable.current = new Set(rows.filter(row => row.unreadable).map(row => row.id))
@@ -163,14 +170,11 @@ export function useChat() {
     setError("原项目已删除，已返回独立对话。")
   }, [host, id, draftProject, projects])
 
-  async function synchronize(h: WebHost, changed?: ReadonlySet<string>, external = false) {
+  async function synchronize(h: WebHost, changed?: ReadonlySet<string>) {
     const target = selected.current
-    const rows = await refreshDirectory(h)
+    await refreshDirectory(h)
     if (!target || target !== selected.current) return
-    if (rows && !rows.some(row => row.id === target)) {
-      select(h, null)
-      if (external) setError("此对话已在其他窗口删除。")
-    } else if ((!changed || changed.has(target)) && !agents.current.has(target)) {
+    if ((!changed || changed.has(target)) && !agents.current.has(target)) {
       await loadView(h, target)
     }
   }
@@ -214,7 +218,7 @@ export function useChat() {
     const dirty = new Set<string>()
     let timer: ReturnType<typeof setTimeout> | undefined
     const report = (err: unknown) => setError(errorText(err))
-    const onFocus = () => { void synchronize(host, undefined, true).catch(report) }
+    const onFocus = () => { void synchronize(host).catch(report) }
     const onChange = (event: MessageEvent<unknown>) => {
       if (typeof event.data === "object" && event.data && "queue" in event.data && typeof event.data.queue === "string") {
         void loadQueue(host, event.data.queue)
@@ -227,7 +231,7 @@ export function useChat() {
         const ids = new Set(dirty)
         dirty.clear()
         timer = undefined
-        void synchronize(host, ids, true).catch(report)
+        void synchronize(host, ids).catch(report)
       }, 40)
     }
     channel?.addEventListener("message", onChange)
@@ -245,6 +249,8 @@ export function useChat() {
         return
       }
       if (!("sessionId" in event)) return
+      // Local deletion is explicit. Only a missing selection discovered on refresh is external.
+      if (event.type === "session_deleted" && selected.current === event.sessionId) select(host, null)
       if (event.type === "input_queue_changed") {
         channel?.postMessage({ queue: event.sessionId })
         void loadQueue(host, event.sessionId)
@@ -386,11 +392,8 @@ export function useChat() {
     } finally {
       if (target && claimed) {
         try {
-          const rows = await refreshDirectory(host)
-          if (selected.current === target) {
-            if (rows && !rows.some(row => row.id === target)) { select(host, null); setError("此对话已被删除。") }
-            else await loadView(host, target)
-          }
+          await refreshDirectory(host)
+          if (selected.current === target) await loadView(host, target)
         } catch (err) { if (selected.current === target) setError(errorText(err)) }
         agents.current.delete(target)
         const key = target

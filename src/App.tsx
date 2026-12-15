@@ -34,32 +34,37 @@ function currentPage() {
 const WorkspacePage = lazy(() => import("./WorkspacePanel"))
 
 const logo = import.meta.env.BASE_URL + "smith-logo.svg"
-const starters: { icon: IconName; title: string; description: string; prompt: string; needsWorkspace?: boolean }[] = [
-  { icon: "list", title: "制定计划", description: "把任务拆成可执行的步骤", prompt: "请为我的工作区制定一个三步计划。" },
-  { icon: "chat", title: "交互提问", description: "让 Smith 先向你提问", prompt: "提问" },
-  { icon: "pen", title: "创建文件", needsWorkspace: true, description: "在工作区写下第一份草稿", prompt: "写入 草稿.md\n# 我的第一份草稿\n" },
-]
 
-function Welcome({ onPick, demo, planning }: { planning: boolean; onPick: (text: string, needsWorkspace?: boolean) => void; demo: boolean }) {
-  const tasks = planning ? [...starters.slice(0, 2), {
-    icon: "file" as const, title: "规划文档", description: "先拟大纲，不写入文件", prompt: "请先规划一份项目说明文档的大纲。", needsWorkspace: false
-  }] : starters
+function Welcome({ demo, canWrite, onPick }: {
+  demo: boolean
+  canWrite: boolean
+  onPick?: (text: string) => void
+}) {
+  function example(icon: IconName, title: string, detail: string, text: string) {
+    return <button type="button" className="starter" onClick={() => onPick?.(text)}>
+      <span className="starter-icon"><Icon name={icon} size={18}/></span>
+      <strong>{title}</strong><span className="starter-detail">{detail}</span>
+    </button>
+  }
   return <div className="welcome">
     <section className="hero" aria-labelledby="welcome-title">
       <div className="hero-info">
         <div className="hero-mode"><i/>{demo ? "本地演示模式" : "模型对话模式"}</div>
         <h1 id="welcome-title">你好，我是 <b>Smith<span>.</span></b></h1>
-        <p>{demo ? "选个任务试试，或直接告诉我你的想法。" : "告诉我你想完成什么，我们一起从第一步开始。"}</p>
+        <p>{onPick ? "选个示例，或直接输入。" : "今天想完成什么？"}</p>
       </div>
       <img className="hero-art" aria-hidden="true" alt="" src={import.meta.env.BASE_URL + "smith-hills.svg"}/>
     </section>
-    <section className="starters" aria-labelledby="starter-title"><h2 id="starter-title">从一个任务开始</h2>
-      <div className="starter-grid">{tasks.map(item => <button className="starter" key={item.title} onClick={() => onPick(item.prompt, item.needsWorkspace)}>
-        <span className="starter-icon"><Icon name={item.icon} size={19}/></span>
-        <strong>{item.title}</strong><span className="starter-detail">{item.description}</span>
-        <span className="starter-arrow"><Icon name="diagonal" size={14}/></span>
-      </button>)}</div>
-    </section>
+    {onPick && <section className="starters" aria-label="对话示例">
+      {example("list", "制定计划", demo ? "生成一份三步计划" : "列出步骤和验收标准",
+        demo ? "计划" : "帮我制定一份行动计划。先确认我的目标和期限，再按顺序列出步骤和每一步的验收标准。")}
+      {example("chat", demo ? "体验问答" : "梳理需求", demo ? "回答一个示例问题" : "每次只问一个问题",
+        demo ? "提问" : "帮我梳理需求。每次只问一个问题，弄清目标、使用场景和限制后，整理成一份需求清单。")}
+      {canWrite ? example("pen", "创建文件", "在默认目录新建草稿",
+        demo ? "写入 草稿.md\n# 我的第一份草稿\n" : "请在默认工作区新建「草稿.md」，写一份包含目标、进度和下一步的项目周报模板。如果文件已存在，请先问我，保留原文件。")
+        : !demo && example("file", "起草大纲", "在对话中拟定文档结构",
+          "帮我拟一份项目说明文档的大纲，列出每一节需要回答的问题。只在对话中展示，不写入文件。")}
+    </section>}
   </div>
 }
 
@@ -201,8 +206,9 @@ export default function App() {
   const current = id && access?.scope.id === id && session?.membershipVersion === access.scope.membershipVersion ? access : undefined
   const mounts = id ? current?.mounts ?? [] : project?.workspaces.filter(m => m.builtIn !== "disabled") ?? []
   const defaultId = id ? current?.scope.defaultMountId : project?.defaultMountId
+  const defaultMount = mounts.find(m => m.id === defaultId)
   const scopeId = id ?? projectId
-  const mount = mounts.find(m => m.id === (mountChoice?.scopeId === scopeId ? mountChoice?.mountId : undefined)) ?? mounts.find(m => m.id === defaultId) ?? mounts[0]
+  const mount = mounts.find(m => m.id === (mountChoice?.scopeId === scopeId ? mountChoice?.mountId : undefined)) ?? defaultMount ?? mounts[0]
   const workspaceId = mount?.workspaceId
   const filesOpen = Boolean(workspaceId && !projectClosed && !session?.unreadable && !page && (wideFiles ? desktopFilesOpen : mobileFilesOpen && !panel))
   const [physical, setPhysical] = useState<WebWorkspace>()
@@ -233,6 +239,7 @@ export default function App() {
   const provider = settings?.providers.find(item => item.id === providerId)
   const demo = !providerId || providerId === "demo"
   const modelLabel = demo ? "Smith Local" : (provider?.name ?? "提供方已移除") + " · " + modelName
+  const textOnly = Boolean(modelName && provider?.textOnlyModels.includes(modelName))
   const expectedModel = { providerId: providerId ?? "demo", modelName: modelName ?? "smith-local",
     ...(provider && modelName && { routeKey: routeKey(provider, modelName) }) }
   const progress = useMemo(() => view.progress ?? countConversationProgress(view.history), [view.progress, view.history])
@@ -293,21 +300,23 @@ export default function App() {
     } else setMobileFilesOpen(open)
     if (!open) requestAnimationFrame(() => fileTrigger.current?.focus())
   }
-  async function attachFiles(existingId?: string, mode?: "read-only" | "read-write", text?: string) {
+  function moveDraft(target: string) {
+    if (id) return
+    setDrafts(all => {
+      if (!all[draftKey]) return all
+      const { [draftKey]: freshDraft, ...existing } = all
+      return { ...existing, [target]: existing[target] ?? freshDraft }
+    })
+  }
+  async function attachFiles(existingId?: string, mode?: "read-only" | "read-write") {
     const target = await chat.addBrowserWorkspace(existingId, mode)
     if (!target) return
-    if (!id || text) setDrafts(all => {
-      const next = { ...all }
-      if (!id) delete next[draftKey]
-      const value = text ? { text } : all[draftKey]
-      if (value) next[target] = value
-      return next
-    })
+    moveDraft(target)
     setMountChoice(undefined)
     showFiles(true)
   }
-  async function addFiles(text?: string) {
-    try { await attachFiles(undefined, undefined, text) } catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
+  async function addFiles() {
+    try { await attachFiles() } catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
   }
   function manage(target: string, trigger: HTMLElement, point?: MenuPoint) {
     setMenuPoint(point)
@@ -328,6 +337,8 @@ export default function App() {
     const caret = composerSelection.current
     composerSelection.current = null
     requestAnimationFrame(() => {
+      // A new interaction may have already moved focus into the composer.
+      if (document.activeElement === input.current) return
       if (caret && caret.id === id && managedId !== id && input.current) {
         input.current.focus()
         input.current.setSelectionRange(caret.start, caret.end)
@@ -428,11 +439,7 @@ export default function App() {
     setSwitchingModel(true)
     try {
       const target = await chat.changeModel(provider, name)
-      if (!id && target) setDrafts(all => {
-        if (!all[draftKey]) return all
-        const { [draftKey]: freshDraft, ...existing } = all
-        return { ...existing, [target]: existing[target] || freshDraft }
-      })
+      if (target) moveDraft(target)
     }
     catch (error) { chat.setError(error instanceof Error ? error.message : String(error)) }
     finally { setSwitchingModel(false) }
@@ -552,7 +559,9 @@ export default function App() {
             else { await chat.refreshSession(session.id) }
           }}>{session.archived ? "恢复对话" : "移回独立对话"}</button>}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
-        {welcome && <Welcome demo={demo} planning={chat.mode === "plan"} onPick={(text, needsWorkspace) => { if (needsWorkspace && !workspaceId && canAddWorkspace) void addFiles(text); else setDraft(text); input.current?.focus() }}/>}
+        {welcome && <Welcome demo={demo}
+          canWrite={!planning && !textOnly && (defaultMount ? defaultMount.mode === "read-write" : !id && chat.draftBuiltIn)}
+          onPick={inputLocked || draft ? undefined : text => { setDraft(text); input.current?.focus() }}/>}
         {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.deleteChat(session).then(async result => { await chat.refreshSession(session.id); if (!result.ok) chat.setError(result.msg) })}>重试删除对话</button></p>}
       {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
@@ -610,7 +619,6 @@ export default function App() {
               <Icon name="chip" size={15}/><span title={modelLabel}>{modelLabel}</span><Icon name="chevron" size={12}/></button>
             {modelMenu && <div className="model-pop" role="group" aria-label="当前对话模型"><h3>当前对话模型</h3>
               <button type="button" onClick={() => changeModel(null)}>跟随默认设置{!session?.providerId && <Icon name="check" size={16}/>}</button>
-              <button type="button" onClick={() => changeModel("demo","smith-local")}>本地演示 · Smith Local{session?.providerId === "demo" && <Icon name="check" size={16}/>}</button>
               {settings?.providers.map(item => <div className="model-provider" key={item.id} role="group" aria-label={item.name}>
                 <h4>{item.name}</h4>
                 {item.models.map(model => <button type="button" key={model} aria-label={item.name + " · " + model}
@@ -620,7 +628,6 @@ export default function App() {
                 </button>)}
               </div>)}
               <button type="button" onClick={() => showPanel("settings")}>管理提供方<Icon name="diagonal" size={14}/></button>
-              {Boolean(settings?.providers.length) && <p className="model-routing">发送时，会话上下文会发往选中的提供方。</p>}
             </div>}
           </div>
           <div className="composer-send-actions">{live && <button className="send stop" type="button" aria-label="停止生成" title="停止生成" onClick={() => void chat.stop()}><Icon name="stop" size={16}/></button>}
@@ -635,7 +642,7 @@ export default function App() {
         <span className="key-hint">Enter 发送 <i>·</i> Shift + Enter 换行</span>
         <ContextMeter key={draftKey} mode={chat.mode} lastMode={status?.mode} host={host} sessionId={id} draft={draft} model={expectedModel} modelLabel={modelLabel}
           workspaceId={workspaceId} projectId={projectId}
-          textOnly={Boolean(modelName && provider?.textOnlyModels.includes(modelName))}
+          textOnly={textOnly}
           snapshot={live?.contextUsage === undefined ? status?.contextUsage : live.contextUsage}
           available={Boolean(host && !projectClosed && (live || !loading) && !view.readError && !session?.unreadable)}
           busy={Boolean(live || chat.creating || switchingModel || (status && status.status !== "idle"))}

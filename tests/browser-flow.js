@@ -169,8 +169,27 @@ async function addProvider(name, endpoint, key, checkPresets = false) {
   await click("返回对话")
 }
 
+async function checkExample(title, prompt) {
+  const example = await until(() => elements(".starter").find(el => el.querySelector("strong").textContent === title),
+    "Missing example " + title)
+  expect(!example.closest("[inert]") && !elements("dialog[open]").length, "Example blocked by an active modal")
+  example.click()
+  const field = elements('textarea[aria-label="消息"]')[0]
+  await until(() => field.value.includes(prompt), "Example did not fill the composer: " + title)
+  await new Promise(resolve => frame.contentWindow.requestAnimationFrame(resolve))
+  expect(doc().activeElement === field, "Example lost focus to " + doc().activeElement.tagName +
+    " in " + title + ", disabled=" + field.disabled + ", connected=" + field.isConnected)
+  expect(!elements(".starter").length && !button("管理当前对话") && !button("停止生成"),
+    "Picking an example created a session, sent a message, or exposed the draft to replacement")
+  setValue(field, "")
+  await until(() => elements(".starter").length, "Clearing the draft did not restore examples")
+}
+
 async function pin(name, model) {
   await click("切换模型")
+  const menu = elements(".model-pop")[0]
+  expect(menu && !menu.innerText.includes("Smith Local") && !menu.innerText.includes("会话上下文会发往") &&
+    button("跟随默认设置") && button("管理提供方"), "Unexpected model menu contents")
   await click(name + " · " + model)
   await until(() => !elements(".model-pop").length && button("切换模型")?.innerText.includes(name + " · " + model),
     "Session model was not selected")
@@ -244,7 +263,7 @@ async function checkPeerAndDrafts() {
     await until(() => !elements("dialog[open]").length, "Clear dialog did not close")
     expect(composer().value === "unsent primary draft", "Clearing a background session discarded this draft")
     frame = second
-    await until(() => contains("从一个任务开始") && !contains("beta / shared-model / peer disposable"), "Peer kept a cleared transcript")
+    await until(() => elements(".welcome").length && !contains("beta / shared-model / peer disposable"), "Peer kept a cleared transcript")
     setValue(composer(), "draft belonging to removed chat")
     const savedDrafts = () => second.contentWindow.sessionStorage.getItem("smith-web-tab-drafts-v2") ?? ""
     await until(() => savedDrafts().includes("draft belonging to removed chat"), "Missing peer draft")
@@ -252,7 +271,11 @@ async function checkPeerAndDrafts() {
     row.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }))
     await click("删除对话")
     await click("确认删除")
+    // Exercise overlapping focus and broadcast refreshes while the selected chat disappears.
+    const focusPeer = () => second.contentWindow.dispatchEvent(new second.contentWindow.Event("focus"))
+    focusPeer()
     await until(() => !button("peer disposable"), "Deleted session remained in sidebar")
+    focusPeer()
     expect(composer().value === "unsent primary draft", "Deleting a background session discarded this draft")
     await click("新对话")
     await until(() => composer()?.value === "", "New conversation inherited another session's draft")
@@ -266,6 +289,9 @@ async function checkPeerAndDrafts() {
     frame = second
     await until(() => !button("管理当前对话") && contains("其他窗口删除"), "Stale window still targets a deleted session")
     expect(!savedDrafts().includes("draft belonging to removed chat"), "Deleted chat left a draft in another window")
+    expect(!button("重新读取") && elements(".starter").length && !composer().disabled &&
+      !second.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2"),
+      "Peer did not return to a usable new chat after deletion")
   } finally { peer.close(); frame = primary }
 }
 
@@ -294,8 +320,7 @@ async function checkLegacyMigration(api) {
 async function checkIsolatedReadFailure() {
   const original = button("管理当前对话").innerText.trim()
   await click("新对话")
-  await click("切换模型")
-  await click("本地演示 · Smith Local")
+  await pin("Alpha", "alternate")
   await until(() => button("管理当前对话") && !elements(".model-pop").length, "Missing disposable conversation")
   const id = frame.contentWindow.sessionStorage.getItem("smith-web-selected-session-v2")
   const fixture = "Unreadable fixture"
@@ -333,17 +358,17 @@ async function checkIsolatedReadFailure() {
     await click("关闭对话管理")
     await replace(old)
     await click("重新读取")
-    await until(() => !button("重新读取") && button("切换模型") && contains("从一个任务开始"), "The recovered conversation stayed locked")
+    await until(() => !button("重新读取") && button("切换模型") && elements(".welcome").length, "The recovered conversation stayed locked")
     await replace({ ...old, manifest: { ...old.manifest, pages: 1 } })
     await reload()
     await until(() => button("重新读取") && contains("暂时无法读取"), "Missing sealed page was silently discarded")
     await click("管理当前对话")
     await click("清空历史")
     await click("确认清空")
-    await until(() => !button("重新读取") && button("切换模型") && contains("从一个任务开始"),
+    await until(() => !button("重新读取") && button("切换模型") && elements(".welcome").length,
       "Confirmed clear could not recover a conversation with an intact idle checkpoint and a missing older page")
 
-    // A saved idle queue needs explicit consent after reload. Use the disposable local chat.
+    // A saved idle queue needs explicit consent after reload. Use the disposable fixture chat.
     const page = start => ({
       history: Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: "history-row-" + (start + i) })),
       messageIds: Array.from({ length: 32 }, () => crypto.randomUUID())
@@ -366,13 +391,16 @@ async function checkIsolatedReadFailure() {
     await until(() => contains("history-row-0") && !button("加载更早的消息"), "Earlier messages not loaded")
     await click("继续处理队列")
     await until(() => contains("33 轮 · 33 步") && !elements(".input-queue").length && !button("停止生成"),
-      "Queue did not resume once on the local model")
+      "Queue did not resume once on the fixture model")
   } finally { db.close() }
   await click("管理当前对话")
   await click("删除对话")
   await click("确认删除")
-  await until(() => !button("管理当前对话"), "Recovered fixture remained selected after deletion")
+  await until(() => !button("管理当前对话") && !elements("dialog[open]").length && !button(fixture),
+    "Recovered fixture remained selected after deletion")
   await click(original)
+  await until(() => button("管理当前对话")?.innerText.trim() === original && button("切换模型"),
+    "Original chat was not ready after deleting the fixture")
 }
 
 async function verifyAgentSettings() {
@@ -471,6 +499,16 @@ async function main() {
     }
   })
   expect(await (await file.getFile()).text() === "project files survive", "Database upgrade removed workspace files")
+  await click("切换模型")
+  expect(elements(".model-pop button").map(name).join("|") === "跟随默认设置|管理提供方",
+    "Without providers only the default and provider settings should be listed")
+  await click("切换模型")
+  await checkExample("制定计划", "计划")
+  await checkExample("体验问答", "提问")
+  await checkExample("创建文件", "写入 草稿.md\n")
+  const cards = elements(".starter").map(el => el.getBoundingClientRect())
+  expect(cards.length === 3 && cards.every(card => card.top === cards[0].top && card.height < 100),
+    "Desktop examples should fit a single compact row")
   await send("纯聊天")
   await until(() => contains("本地演示可以实际调用") && !button("停止生成"), "First turn required OPFS")
   expect(!frame.contentWindow.opfsCalls, "Sending the first turn touched OPFS")
@@ -485,6 +523,7 @@ async function main() {
   expect(draftToggle.checked, "Independent drafts should start with storage enabled")
   draftToggle.click()
   await until(() => button("添加浏览器工作区"), "Cannot opt out of draft storage")
+  expect(elements(".starter").length === 2 && !contains("创建文件"), "Example ignored the workspace opt-out")
   await reload()
   await until(() => button("对话工作区"), "Draft workspace settings did not reload")
   expect(button("添加浏览器工作区"), "Reload silently enabled storage for an opted-out draft")
@@ -571,6 +610,7 @@ async function main() {
   }
   expect(mode()?.value === "execute", "Build must be the default")
   await changeMode("plan")
+  expect(elements(".starter").length === 2 && !contains("创建文件"), "Plan demo offered file creation")
   setValue(elements('textarea[aria-label="消息"]')[0], "Plan draft")
   await reload()
   await until(() => mode() && !mode().disabled && elements('textarea[aria-label="消息"]')[0]?.value === "Plan draft", "Draft lost on reload")
@@ -614,6 +654,11 @@ async function main() {
   await click("新对话")
   expect(mode().value === "execute", "A completed Plan leaked into the next draft")
   await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
+  await checkExample("梳理需求", "每次只问一个问题")
+  await checkExample("创建文件", "保留原文件")
+  await changeMode("plan")
+  await checkExample("起草大纲", "不写入文件")
+  await changeMode("execute")
   await verifyProjects({ createFile, frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
   await send("stream fixture")
   await until(() => contains("Streaming now"), "First stream delta was not shown while the request was open")
@@ -724,8 +769,12 @@ async function main() {
   expect(composer.width > 120 && composer.right <= 390, "Mobile composer is outside the viewport")
   await click("打开导航")
   await click("新对话")
-  await until(() => contains("从一个任务开始"), "Mobile navigation could not open a fresh conversation")
+  await until(() => elements(".welcome").length, "Mobile navigation could not open a fresh conversation")
   expect(!contains("Read back: Hello from Smith"), "Another conversation's file result leaked into the new conversation")
+  await checkExample("起草大纲", "不写入文件")
+  const rows = elements(".starter").map(el => el.getBoundingClientRect())
+  expect(rows.length === 3 && rows.every((row, i) => row.right <= 390 && (!i || row.top >= rows[i - 1].bottom)) &&
+    !contains("创建文件"), "Text-only mobile examples should stack and omit file creation")
   await expectReply("follow global default", "beta", "shared-model")
   await click("打开导航")
   await click("提问")
@@ -742,14 +791,15 @@ async function main() {
   await click("管理当前对话")
   await click("清空历史")
   await click("确认清空")
-  await until(() => contains("从一个任务开始") && !elements("dialog[open]").length, "Clear did not refresh the transcript")
+  await until(() => elements(".welcome").length && !elements("dialog[open]").length, "Clear did not refresh the transcript")
   await reload()
-  await until(() => contains("从一个任务开始") && button("管理当前对话")?.innerText.includes("已验收演示"), "Clear lost the session after reload")
+  await until(() => elements(".welcome").length && button("管理当前对话")?.innerText.includes("已验收演示"), "Clear lost the session after reload")
   await click("管理当前对话")
   await click("删除对话")
   await until(() => contains("永久删除「已验收演示」"), "Delete did not identify the exact conversation")
   await click("确认删除")
-  await until(() => contains("从一个任务开始") && !elements("dialog[open]").length, "Delete did not finish")
+  await until(() => elements(".welcome").length && !elements("dialog[open]").length, "Delete did not finish")
+  expect(!contains("其他窗口删除"), "Local deletion was reported as a peer action")
   await reload()
   await click("打开导航")
   await until(() => button("stream fixture"), "Deleting one conversation removed the other")
