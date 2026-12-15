@@ -245,6 +245,9 @@ async function checkPeerAndDrafts() {
     expect(composer().value === "unsent primary draft", "Clearing a background session discarded this draft")
     frame = second
     await until(() => contains("从一个任务开始") && !contains("beta / shared-model / peer disposable"), "Peer kept a cleared transcript")
+    setValue(composer(), "draft belonging to removed chat")
+    const savedDrafts = () => second.contentWindow.sessionStorage.getItem("smith-web-tab-drafts-v2") ?? ""
+    await until(() => savedDrafts().includes("draft belonging to removed chat"), "Missing peer draft")
     frame = primary
     row.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }))
     await click("删除对话")
@@ -262,6 +265,7 @@ async function checkPeerAndDrafts() {
     setValue(composer(), "")
     frame = second
     await until(() => !button("管理当前对话") && contains("其他窗口删除"), "Stale window still targets a deleted session")
+    expect(!savedDrafts().includes("draft belonging to removed chat"), "Deleted chat left a draft in another window")
   } finally { peer.close(); frame = primary }
 }
 
@@ -481,6 +485,16 @@ async function main() {
   expect(draftToggle.checked, "Independent drafts should start with storage enabled")
   draftToggle.click()
   await until(() => button("添加浏览器工作区"), "Cannot opt out of draft storage")
+  await reload()
+  await until(() => button("对话工作区"), "Draft workspace settings did not reload")
+  expect(button("添加浏览器工作区"), "Reload silently enabled storage for an opted-out draft")
+  await click("对话工作区")
+  elements('input[aria-label="自带工作区"]')[0].click()
+  await until(() => button("展开工作区"), "Draft storage could not be enabled")
+  expect(!button("管理当前对话"), "Toggling a draft created an empty conversation")
+  await click("对话工作区")
+  elements('input[aria-label="自带工作区"]')[0].click()
+  await until(() => button("添加浏览器工作区"), "Second opt-out failed")
   const originalAdd = frame.contentWindow.IDBObjectStore.prototype.add
   const originalDirectory = frame.contentWindow.navigator.storage.getDirectory
   let physicalCalls = 0

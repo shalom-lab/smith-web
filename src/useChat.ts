@@ -20,6 +20,7 @@ interface LiveTurn {
 }
 const empty: Checkpoint = { history: [], offset: 0, status: null }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
+const storageKey = "smith-web-draft-storage"
 const projectKey = "smith-web-draft-project-v2"
 function tabValue(key: string) {
   try { return sessionStorage.getItem(key) ?? undefined } catch { return undefined }
@@ -39,7 +40,11 @@ export function useChat() {
   const [host, setHost] = useState<WebHost | null>(null)
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   const [projects, setProjects] = useState<Project[]>([])
-  const [draftBuiltIn, setDraftBuiltIn] = useState(() => !tabValue(projectKey))
+  const [draftBuiltIn, setStorage] = useState(true)
+  function setDraftBuiltIn(value: boolean) {
+    rememberTab(storageKey, value ? "on" : "off")
+    setStorage(value)
+  }
   const [draftProject, setDraftProject] = useState<string | undefined>(() => tabValue(projectKey))
   const projectRefresh = useRef<Promise<unknown> | undefined>(undefined)
   const [id, setId] = useState<string | null>(null)
@@ -130,7 +135,7 @@ export function useChat() {
     } finally { if (selected.current === id) setLoadingEarlier(false) }
   }
 
-  function select(h: WebHost, sessionId: string | null, projectId?: string) {
+  function select(h: WebHost, sessionId: string | null, projectId?: string, restore = false) {
     minimumHistory.current = 32
     setLoadingEarlier(false)
     selected.current = sessionId
@@ -139,7 +144,9 @@ export function useChat() {
     const savedMode = sessionId ? tabValue("smith:mode:" + sessionId) : undefined
     setPreferredMode(savedMode === "plan" || savedMode === "execute" ? savedMode : undefined)
     setDraftProject(projectId)
-    setDraftBuiltIn(!projectId)
+    const preference = restore && !sessionId ? tabValue(storageKey) : undefined
+    if (!preference) rememberTab(storageKey)
+    setStorage(preference ? preference === "on" : !projectId)
     rememberTab(projectKey, projectId)
     setView(empty)
     setQueued([])
@@ -148,6 +155,12 @@ export function useChat() {
     h.selectSession(sessionId)
     if (sessionId) void loadView(h, sessionId)
   }
+
+  useEffect(() => {
+    if (!host || id || !draftProject || projects.some(p => p.id === draftProject)) return
+    select(host, null)
+    setError("原项目已删除，已返回独立对话。")
+  }, [host, id, draftProject, projects])
 
   async function synchronize(h: WebHost, changed?: ReadonlySet<string>, external = false) {
     const target = selected.current
@@ -173,7 +186,7 @@ export function useChat() {
       setHost(h)
       const latest = h.selectedSession()
       const restored = rows.some(row => row.id === latest) ? latest : null
-      select(h, restored, restored ? undefined : tabValue(projectKey))
+      select(h, restored, restored ? undefined : tabValue(projectKey), true)
     }
     void initialize().catch(err => {
       if (alive) {
@@ -433,6 +446,6 @@ export function useChat() {
     select: (target: string | null, projectId?: string) => { if (host && !creatingRef.current) select(host, target, projectId) }, startWorkspaceChat,
     isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation, changeInput,
     enqueue: (text: string, model: InputRoute, onTarget: (id: string) => void) => perform(null, text, model, onTarget),
-    refreshSession: async (target: string) => { if (host) await synchronize(host, new Set([target])) },
+    refreshSession: async (target: string) => { if (host) await synchronize(host, new Set([target])).catch(err => setError(errorText(err))) },
     refresh: () => host && refreshDirectory(host).catch(err => setError(errorText(err))) }
 }

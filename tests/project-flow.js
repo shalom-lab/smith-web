@@ -115,6 +115,32 @@ export async function verifyProjects({ createFile, frame, elements, button, clic
   await deleteCurrent()
   await until(() => !button("private storage lifecycle"), "Deleted chat stayed in the sidebar")
   expect(await parent.getDirectoryHandle(disposable).then(() => false, error => error.name === "NotFoundError"), "Private files survived deletion")
+  // The history can be gone even when the browser fails to remove the private directory.
+  await textReply("private cleanup failure")
+  await openWorkspace()
+  const leftover = await linkedRoot()
+  const proto = frame.contentWindow.FileSystemDirectoryHandle.prototype
+  const removeEntry = proto.removeEntry
+  proto.removeEntry = async function(name, options) {
+    if (name === leftover) throw new Error("fixture cleanup failure")
+    return removeEntry.call(this, name, options)
+  }
+  try {
+    await click("管理当前对话")
+    await click("删除对话")
+    await click("确认删除")
+    await until(() => contains("fixture cleanup failure"), "Partial cleanup was not reported")
+    expect(!button("private cleanup failure") && !button("确认删除") && !sessionId(), "Deleted session remained selected after cleanup failure")
+  } finally { proto.removeEntry = removeEntry }
+  await click("工作区")
+  const stale = await until(() => record(leftover)?.querySelector(".wd-row"), "Failed cleanup is not recoverable")
+  stale.click()
+  await until(() => stale.getAttribute("aria-expanded") === "true" && elements(".wd-detail code")[0]?.title === leftover,
+    "Cleanup retry selected a different directory")
+  await click("删除工作区")
+  await click("确认删除")
+  await until(() => !record(leftover), "Retry did not clean up private files")
+  await click("返回对话")
   await textReply("owner of shared files")
   await openWorkspace()
   const sharedRoot = await linkedRoot()
@@ -440,6 +466,7 @@ export async function verifyProjects({ createFile, frame, elements, button, clic
   await openMenu("纯聊天项目")
   await click("管理项目")
   const doomed = sessionId()
+  const doomedProject = (await readCatalog("smith:session-directory")).find(row => row.id === doomed).projectId
   const projectSwitch = await until(() => elements('input[aria-label="项目自带工作区"]')[0], "Missing project switch")
   projectSwitch.click()
   await until(() => projectSwitch.checked && !projectSwitch.matches(":disabled"), "Project directory not enabled")
@@ -457,6 +484,12 @@ export async function verifyProjects({ createFile, frame, elements, button, clic
   await until(() => !button("纯聊天项目") && !elements("dialog[open]").length, "Project was not deleted")
   expect(!(await readCatalog("smith:session-directory")).some(row => row.id === doomed), "Project session survived")
   expect(!(await folderNames()).includes(root) && JSON.stringify(await workspaceIds()) === JSON.stringify(beforeProject), "Incorrect workspace cleanup")
+  // A tab restored after another tab deleted its draft project must be usable.
+  frame.contentWindow.sessionStorage.setItem("smith-web-draft-project-v2", doomedProject)
+  await reload()
+  await until(() => button("对话工作区") && !frame.contentWindow.sessionStorage.getItem("smith-web-draft-project-v2"),
+    "Draft stayed locked to a deleted project")
+  expect(!elements('textarea[aria-label="消息"]')[0].disabled, "Deleted project blocked independent drafts")
   await click("新对话")
   if (elements("#workspace-files").length) await click("收起工作区")
 }

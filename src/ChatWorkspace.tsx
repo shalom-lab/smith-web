@@ -50,7 +50,7 @@ export function ChatWorkspace({ host, session, project, draftBuiltIn, setDraftBu
       <label className="workspace-switch"><span>{project ? "对话专属工作区" : "自带工作区"}{onlyBuiltIn && <b className="mount-access">{builtIn.mode === "read-only" ? "只读" : "可读写"}</b>}<small>{project ? "仅此对话使用，项目目录仍会继承" : "保存在此浏览器，关闭后文件仍保留"}</small></span>
         <input data-dialog-focus type="checkbox" role="switch" aria-label="自带工作区" checked={enabled}
           onChange={() => void run(async () => {
-            if (!session && enabled) setDraftBuiltIn(false)
+            if (!session) setDraftBuiltIn(!enabled)
             else if (enabled && session && builtIn) {
               unwrap(await host.chats.workspaces.update(session.id, builtIn.id, { enabled: false }))
               await refresh()

@@ -110,6 +110,22 @@ export default function App() {
   const [mobileFilesOpen, setMobileFilesOpen] = useState(false)
   const fileTrigger = useRef<HTMLButtonElement>(null)
   const fileTabs = useRef(new Map<string, FileTabs>())
+  // A catalog refresh can also remove owners deleted in another tab or during partial cleanup.
+  useEffect(() => {
+    if (!host) return
+    const owners = new Set([...chat.sessions, ...chat.projects].map(row => row.id))
+    for (const key of fileTabs.current.keys()) {
+      const [owner] = JSON.parse(key)
+      if (!owners.has(owner)) fileTabs.current.delete(key)
+    }
+    setDrafts(all => {
+      const stale = Object.keys(all).filter(key => key !== "new" && !owners.has(key.replace(/^project:/, "")))
+      if (!stale.length) return all
+      const next = { ...all }
+      for (const key of stale) delete next[key]
+      return next
+    })
+  }, [host, chat.sessions, chat.projects, setDrafts])
   const drawerOpen = narrowNavigation && sidebar
   const navigationVisible = narrowNavigation ? drawerOpen : !desktopCollapsed
   const navigationLabel = narrowNavigation ? "打开导航" : desktopCollapsed ? "展开左侧栏" : "收起左侧栏"
@@ -524,7 +540,7 @@ export default function App() {
           }}>{session.archived ? "恢复对话" : "移回独立对话"}</button>}</p>}
         {projectClosed && !live && waiting && <button className="text-action" type="button" onClick={() => void chat.stop()}>停止此轮</button>}
         {welcome && <Welcome demo={demo} planning={chat.mode === "plan"} onPick={(text, needsWorkspace) => { if (needsWorkspace && !workspaceId && canAddWorkspace) void addFiles(text); else setDraft(text); input.current?.focus() }}/>}
-        {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.deleteChat(session).then(async result => { if (!result.ok) chat.setError(result.msg); await chat.refreshSession(session.id) })}>重试删除对话</button></p>}
+        {session?.deleting && <p className="notice">此对话删除尚未完成。<button type="button" className="text-action" onClick={() => void host!.deleteChat(session).then(async result => { await chat.refreshSession(session.id); if (!result.ok) chat.setError(result.msg) })}>重试删除对话</button></p>}
       {view.readError && <p className="notice" role="alert">暂时无法读取这段对话。{view.readError}
           <button type="button" className="text-action" onClick={() => id && void chat.refreshSession(id)}>重新读取</button></p>}
         {view.offset > 0 && <button type="button" className="text-action" disabled={chat.loadingEarlier}
@@ -635,14 +651,9 @@ export default function App() {
     {host && deletingProject && <DeleteProjectDialog host={host} id={deletingProject}
       onClose={() => setDeletingProject(undefined)} onDelete={async preview => {
         const result = await host.deleteProject(preview)
-        await chat.refresh()
+        if (id && preview.sessionIds.includes(id)) await chat.refreshSession(id)
+        else await chat.refresh()
         if (!result.ok) throw new Error(result.msg)
-        setDrafts(all => {
-          const next = { ...all }
-          delete next["project:" + preview.id]
-          for (const member of preview.sessionIds) delete next[member]
-          return next
-        })
         if (projectId === preview.id) choose(null)
         setDeletingProject(undefined)
       }}/>}
@@ -651,12 +662,9 @@ export default function App() {
       active={chat.isRunning(managedSession.id)} current={managedSession.id === id ? {
         idle: !loading && !live && status?.status === "idle", unresolved: Boolean(status?.unresolvedOperations?.length),
         hasMessages: (status?.messageCount ?? view.history.length) > 0
-      } : undefined} onClose={closeManagement} onChanged={removed => {
-        if (removed) setDrafts(all => {
-          const { [managedSession.id]: _discarded, ...other } = all
-          return other
-        })
-        void chat.refreshSession(managedSession.id)
+      } : undefined} onClose={closeManagement} onChanged={async warning => {
+        await chat.refreshSession(managedSession.id)
+        if (warning) chat.setError(warning)
       }}/>}
     {panel === "tools" && host && <dialog ref={toolsDialog} className="tools-dialog" aria-labelledby="tools-title" onClose={() => setPanel(null)}
       onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}>

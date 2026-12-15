@@ -10,7 +10,7 @@ interface ManagementState { idle: boolean; hasMessages: boolean; unresolved: boo
 export function ChatSettings({ host, session, active, current, point, projects, onClose, onChanged }: {
   host: WebHost; session: SessionMeta; active: boolean; current?: ManagementState
   point?: MenuPoint; projects: Project[]
-  onClose: () => void; onChanged: (removed: boolean) => void
+  onClose: () => void; onChanged: (warning?: string) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [moving, setMoving] = useState(false)
@@ -51,12 +51,18 @@ export function ChatSettings({ host, session, active, current, point, projects, 
   async function submit(action: "archive" | "rename" | "clear" | "delete" | "move") {
     if (busy || ((action === "clear" || action === "delete") && !idle)) return
     setBusy(true)
+    let warning: string | undefined
     try {
       if (action === "archive") {
         unwrap(await (session.archived ? host.chats.restore(session.id) : host.chats.archive(session.id)))
       } else if (action === "delete") {
         if (!confirmation || confirmation === "clear") return
-        unwrap(await host.deleteChat(confirmation, state?.unresolved))
+        const result = await host.deleteChat(confirmation, state?.unresolved)
+        if (!result.ok) {
+          const remaining = await host.chats.get(confirmation.id)
+          if (!remaining.ok || remaining.data) throw new Error(result.msg)
+          warning = result.msg
+        }
       } else if (action === "move") {
         unwrap(await host.chats.setProject(session.id, target || null))
       } else if (action === "clear") {
@@ -64,7 +70,7 @@ export function ChatSettings({ host, session, active, current, point, projects, 
       } else {
         unwrap(await host.chats.rename(session.id, title))
       }
-      onChanged(action === "delete")
+      onChanged(warning)
       onClose()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
