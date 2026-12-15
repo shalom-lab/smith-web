@@ -64,7 +64,24 @@ export async function verifyDirectoryWorkspace({ fileAction, frame, elements, bu
   expect(await readText(child, "one.md") === "under chapters", "Folder move changed a sibling")
   await fileAction("删除")
   await click("确认删除")
-  await until(() => !button("archive"), "Directory delete left stale entries")
+  await until(() => button("one.md") && !button("archive"), "Directory delete left stale entries")
+  const filePrototype = frame.contentWindow.FileSystemFileHandle.prototype
+  const originalWrite = filePrototype.createWritable
+  filePrototype.createWritable = function(...args) {
+    if (this.name === "retry.md") throw new Error("copy fixture full")
+    return originalWrite.apply(this, args)
+  }
+  try {
+    await fileAction("复制", "chapters/one.md")
+    setValue(await until(target, "Copy target missing"), "retry.md")
+    await click("确定")
+    await until(() => contains("copy fixture full"), "Copy failure not reported")
+    expect(await a.getFileHandle("retry.md").then(() => false, err => err.name === "NotFoundError"),
+      "Failed copy left a zero-byte target that blocks retry")
+  } finally { filePrototype.createWritable = originalWrite }
+  await click("确定")
+  await until(() => !target() && button("retry.md"), "Retry did not succeed")
+  expect(await readText(a, "retry.md") === "under chapters", "Retry changed contents")
   await click("one.md")
   await until(() => elements(".sw-file-editor .formatted p")[0]?.textContent === "under chapters", "Markdown preview missing")
   await click("编辑")

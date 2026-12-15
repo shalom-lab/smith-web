@@ -44,6 +44,9 @@ button, h1, h2, h3, p { margin: 0; }
 .nav-item:hover:not(:disabled), .nav-item.selected { background: #304039; color: #f4f6eb; }
 .nav-item.selected svg { color: var(--lime); }
 .nav-item svg { color: #b5beaa; }
+.nav-item .pin-mark { display: inline-flex; flex: none; margin-left: auto; }
+.nav-item .pin-mark svg { color: var(--lime); }
+.chat-action-list .sw-error { margin: 6px; overflow-wrap: anywhere; }
 .nav-item span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-nav { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 13px; scrollbar-width: thin; scrollbar-color: #515748 transparent; }
 .history-nav h2 { color: #acbdb3; font-size: 12px; font-weight: 600; padding: 12px 10px 6px; border-top: 1px solid #34423b; letter-spacing: .07em; }

@@ -160,7 +160,7 @@ export default function WorkspacePage({ host, selected, projects, sessions, open
               unwrap(await host.linkWorkspace(row.id, isProject ? "project" : "session", target.slice(target.indexOf(":") + 1), mode))
             })
           }}>
-            <label>关联对象<select aria-label="关联对象" value={target} onChange={e => setTarget(e.target.value)} required>
+            <label>关联对象<select aria-label="关联对象" value={target} onChange={e => { setTarget(e.target.value); setMode("read-only") }} required>
               <option value="">选择项目或对话</option>
               <optgroup label="项目">{projectChoices.map(p => <option key={p.id} value={"project:" + p.id}>{p.name}</option>)}</optgroup>
               <optgroup label="对话">{sessionChoices.map(s => <option key={s.id} value={"session:" + s.id}>{s.title}{s.projectId ? " · " + projects.find(p => p.id === s.projectId)?.name : " · 独立对话"}</option>)}</optgroup>

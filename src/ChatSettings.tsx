@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { getSessionStatus, type SessionMeta, type Project } from "smith-agent-harness"
 import type { WebHost } from "./host"
-import { usePopupPosition, type MenuPoint } from "./SidebarRow"
+import { ActionList, usePopupPosition, type MenuPoint } from "./SidebarRow"
 import { Icon } from "./Icons"
 import { unwrap } from "./useChat"
 
@@ -48,12 +48,14 @@ export function ChatSettings({ host, session, active, current, point, projects, 
   }, [])
   const menu = Boolean(point && !renaming && !moving && !confirm)
   usePopupPosition(dialog, point)
-  async function submit(action: "archive" | "rename" | "clear" | "delete" | "move") {
+  async function submit(action: "pin" | "archive" | "rename" | "clear" | "delete" | "move") {
     if (busy || ((action === "clear" || action === "delete") && !idle)) return
     setBusy(true)
     let warning: string | undefined
     try {
-      if (action === "archive") {
+      if (action === "pin") {
+        unwrap(await host.chats.setPinned(session.id, !session.pinned))
+      } else if (action === "archive") {
         unwrap(await (session.archived ? host.chats.restore(session.id) : host.chats.archive(session.id)))
       } else if (action === "delete") {
         if (!confirmation || confirmation === "clear") return
@@ -85,26 +87,21 @@ export function ChatSettings({ host, session, active, current, point, projects, 
       if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) onClose()
     }}
     onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>
-    {menu ? <div className="chat-action-list" aria-label="对话操作" onKeyDown={event => {
-      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]
-      const i = items.indexOf(document.activeElement as HTMLButtonElement)
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault()
-        items[(i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus()
-      }
-    }}>
-      <button autoFocus onClick={() => { setRenaming(true); setError("") }}><Icon name="pen" size={15}/>重命名</button>
-      <button onClick={() => { setMoving(true); setError("") }}><Icon name="folder" size={15}/>移动到项目</button>
+    {menu ? <ActionList label="对话操作">
+      {!session.archived && <button autoFocus disabled={busy || session.deleting} onClick={() => void submit("pin")}>
+        <Icon name={session.pinned ? "unpin" : "pin"} size={15}/>{session.pinned ? "取消置顶" : "置顶对话"}</button>}
+      <button onClick={() => { setRenaming(true); setError("") }}><Icon name="pen" size={15}/>重命名</button>
+      <button onClick={() => { setMoving(true); setError("") }}><Icon name="move" size={15}/>移动到项目</button>
       <button onClick={async () => {
         try { await navigator.clipboard.writeText(session.id); onClose() }
         catch { setError("浏览器未允许复制会话 ID。") }
       }}><Icon name="copy" size={15}/>复制会话 ID</button>
-      <button disabled={!idle || busy} onClick={() => void submit("archive")}><Icon name="folder" size={15}/>{session.archived ? "恢复对话" : "归档对话"}</button>
+      <button disabled={!idle || busy} onClick={() => void submit("archive")}><Icon name="archive" size={15}/>{session.archived ? "恢复对话" : "归档对话"}</button>
       <hr/>
       <button disabled={!idle || !state?.hasMessages} onClick={() => setConfirm("clear")}><Icon name="list" size={15}/>清空历史</button>
       <button className="chat-delete-item" disabled={!idle} onClick={() => setConfirm(session)}><Icon name="trash" size={15}/>删除对话</button>
       {error && <p role="alert" className="error-bar">{error}</p>}
-    </div> : <div><header><h2 id="chat-settings-title">{moving ? "移动到项目" : confirm === "delete" ? "删除对话" : confirm === "clear" ? "清空历史" : point ? "重命名" : "管理对话"}</h2><button className="icon-button" aria-label="关闭对话管理" disabled={busy} onClick={onClose}><Icon name="x"/></button></header>
+    </ActionList> : <div><header><h2 id="chat-settings-title">{moving ? "移动到项目" : confirm === "delete" ? "删除对话" : confirm === "clear" ? "清空历史" : point ? "重命名" : "管理对话"}</h2><button className="icon-button" aria-label="关闭对话管理" disabled={busy} onClick={onClose}><Icon name="x"/></button></header>
       {moving ? <form onSubmit={e => { e.preventDefault(); void submit("move") }}>
         <label>所属项目<select autoFocus value={target} onChange={e => setTarget(e.target.value)}>
           <option value="">独立对话</option>{projects.filter(p => !p.archived || p.id === session.projectId).map(p =>

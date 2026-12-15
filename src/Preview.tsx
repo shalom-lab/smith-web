@@ -8,6 +8,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 export function previewType(path: string) {
   if (/\.(md|markdown)$/i.test(path)) return "markdown"
   if (/\.html?$/i.test(path)) return "html"
+  return undefined
 }
 
 export function FilePreview({ path, text }: { path: string; text: string }) {

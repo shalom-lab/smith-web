@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react"
 import type { Project, ProjectDeletion, ProjectWorkspace } from "smith-agent-harness"
 import { Icon } from "./Icons"
 import { ConvertWorkspace, LinkWorkspace } from "./WorkspaceActions"
+import { PopupMenu, type MenuPoint } from "./SidebarRow"
 import { Drawer } from "./Panels"
 import type { WebHost } from "./host"
 import { unwrap } from "./useChat"
@@ -9,6 +10,8 @@ import { unwrap } from "./useChat"
 interface Props {
   host: WebHost
   sessionCount: number
+  point?: MenuPoint
+  onNewChat(): void
   privateIds: Set<string>
   project?: Project
   onClose(): void
@@ -42,14 +45,15 @@ function ProjectWorkspaceEditor({ mount, primary, save, detach }: ProjectWorkspa
   </form>
 }
 
-export function ProjectPanel({ host, project, sessionCount, privateIds, onChange, onDelete, onClose }: Props) {
+export function ProjectPanel({ host, project, point, onNewChat, sessionCount, privateIds, onChange, onDelete, onClose }: Props) {
   const [name, setName] = useState(project?.name ?? "")
   const activeMounts = project?.workspaces.filter(m => m.builtIn !== "disabled") ?? []
   const builtIn = project?.workspaces.find(m => m.builtIn)
   const excluded = new Set([...privateIds, ...(project?.workspaces ?? []).map(m => m.workspaceId)])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  const [confirm, setConfirm] = useState(false)
+  const [mode, setMode] = useState<"menu" | "settings" | "rename" | "archive">(point ? "menu" : "settings")
+  const settings = !!project && mode === "settings"
   async function apply(operation: () => Promise<Project | undefined>, created = false) {
     if (busy) return
     setBusy(true); setError("")
@@ -57,7 +61,7 @@ export function ProjectPanel({ host, project, sessionCount, privateIds, onChange
       const updated = await operation()
       if (!updated) return
       await onChange(created ? updated : undefined)
-      if (created || updated.archived !== project?.archived) onClose()
+      if (!settings || updated.archived !== project?.archived) onClose()
     } catch (err) { setError(err instanceof Error ? err.message : String(err)) }
     finally { setBusy(false) }
   }
@@ -69,18 +73,49 @@ export function ProjectPanel({ host, project, sessionCount, privateIds, onChange
       return unwrap(await host.createProject(name.trim()))
     }, !project)
   }
-  return <Drawer title={project ? "项目设置" : "新建项目"} icon="folder" placement={project ? "side" : "center"} onClose={() => { if (!busy) onClose() }}>
+  const close = () => { if (!busy) onClose() }
+  const alert = error && <p className="sw-error" role="alert">{error}</p>
+  const restore = () => project && void apply(async () => unwrap(await host.projects.restore(project.id)))
+  if (mode === "menu" && project && point) return <PopupMenu point={point} label={"项目操作：" + project.name} close={close}>
+    {!project.archived && <>
+      <button autoFocus disabled={busy} onClick={onNewChat}><Icon name="plus" size={15}/>在项目中新建对话</button>
+      <button disabled={busy} onClick={() => void apply(async () => unwrap(await host.projects.setPinned(project.id, !project.pinned)))}>
+        <Icon name={project.pinned ? "unpin" : "pin"} size={15}/>{project.pinned ? "取消置顶" : "置顶项目"}</button>
+      <button disabled={busy} onClick={() => { setError(""); setMode("rename") }}><Icon name="pen" size={15}/>重命名</button>
+    </>}
+    <button disabled={busy} onClick={() => { setError(""); setMode("settings") }}><Icon name="settings" size={15}/>管理项目</button>
+    <button disabled={busy} onClick={async () => {
+      try { await navigator.clipboard.writeText(project.id); onClose() }
+      catch { setError("浏览器未允许复制项目 ID。") }
+    }}><Icon name="copy" size={15}/>复制项目 ID</button>
+    <hr/>
+    <button disabled={busy} onClick={project.archived ? restore : () => { setError(""); setMode("archive") }}>
+      <Icon name="archive" size={15}/>{project.archived ? "恢复项目" : "归档项目"}</button>
+    <button disabled={busy} className="chat-delete-item" onClick={onDelete}><Icon name="trash" size={15}/>删除项目</button>
+    {alert}
+  </PopupMenu>
+  if (mode === "archive" && project) return <Drawer key="archive" placement="center" title="归档项目" icon="archive" onClose={close}>
+    <div className="sw-panel-body">
+      <p>归档「{project.name}」？项目文件和 {sessionCount} 个对话都会保留。归档后项目仅供查阅，可在「归档」中恢复。</p>
+      {alert}
+      <div className="sw-dialog-actions">
+        <button type="button" data-dialog-focus className="sw-secondary" disabled={busy} onClick={close}>取消</button>
+        <button type="button" className="sw-primary" disabled={busy || project.archived} onClick={() => void apply(async () => unwrap(await host.projects.archive(project.id)))}>确认归档</button>
+      </div>
+    </div>
+  </Drawer>
+  return <Drawer title={settings ? "项目设置" : project ? "重命名项目" : "新建项目"} icon="folder" placement={settings ? "side" : "center"} onClose={close}>
     <fieldset className="sw-panel-body project-body" disabled={busy}>
       <form className="project-form" onSubmit={submit}>
         <label className="sw-field">项目名称<input required data-dialog-focus disabled={project?.archived} title={project?.archived ? "恢复项目后可改名" : undefined} value={name} placeholder="例如，写作素材"
           onChange={event => setName(event.target.value)}/></label>
-        {project ? name.trim() !== project.name && <button type="submit" className="sw-primary" disabled={!name.trim()}>保存项目名称</button>
+        {settings && project ? name.trim() !== project.name && <button type="submit" className="sw-primary" disabled={!name.trim()}>保存项目名称</button>
           : <div className="sw-dialog-actions">
             <button type="button" className="sw-secondary" onClick={onClose}>取消</button>
-            <button type="submit" className="sw-primary" disabled={!name.trim()}>创建项目</button>
+            <button type="submit" className="sw-primary" disabled={!name.trim() || name.trim() === project?.name}>{project ? "保存名称" : "创建项目"}</button>
           </div>}
       </form>
-      {project && <>
+      {settings && project && <>
         <section className="project-roots"><h3>项目目录</h3>
           {!project.archived && <label className="workspace-switch"><span>项目自带工作区<small>保存在此浏览器，项目内的对话共享</small></span>
             <input type="checkbox" role="switch" aria-label="项目自带工作区" checked={builtIn?.builtIn === "enabled"}
@@ -101,21 +136,19 @@ export function ProjectPanel({ host, project, sessionCount, privateIds, onChange
             detach={() => void apply(async () => unwrap(await host.projects.detach(project.id, mount.id)))}/>)}
           {!project.archived && <LinkWorkspace host={host} target="项目" excluded={excluded} link={(mode, existingId) => void apply(async () => {
             const id = existingId ?? unwrap(await host.pickWorkspace(mode === "read-only" ? "read" : "readwrite"))?.id
-            if (id) return unwrap(await host.attachWorkspace(project.id, id, mode))
+            return id ? unwrap(await host.attachWorkspace(project.id, id, mode)) : undefined
           })}/>}
         </section>
         <section className="lifecycle"><h3>归档与恢复</h3>
         <p>保留项目文件和 {sessionCount} 个对话，归档后仅供查阅。</p>
-        {project.archived ? <button className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.restore(project.id)))}>恢复项目</button> : confirm ? <div className="sw-confirm"><p>归档「{project.name}」？历史对话会保留，项目将停止接受新任务。</p>
-          <button type="button" className="sw-secondary" onClick={() => setConfirm(false)}>取消</button>
-          <button type="button" className="sw-primary" onClick={() => void apply(async () => unwrap(await host.projects.archive(project.id)))}>确认归档</button>
-        </div> : <button type="button" className="sw-link" onClick={() => setConfirm(true)}>归档项目</button>}
+        {project.archived ? <button className="sw-primary" onClick={restore}>恢复项目</button>
+          : <button type="button" className="sw-link" onClick={() => { setError(""); setMode("archive") }}>归档项目</button>}
         </section>
         <section className="lifecycle destructive"><h3>永久删除</h3>
         <p>删除全部对话和专属工作区。确认前可查看删除范围。</p>
         <button type="button" className="sw-link" onClick={onDelete}>删除项目</button></section>
       </>}
-      {error && <p className="sw-error" role="alert">{error}</p>}
+      {alert}
     </fieldset>
   </Drawer>
 }

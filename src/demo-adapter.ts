@@ -24,6 +24,7 @@ function findCall(messages: ModelRequest["messages"], id: string) {
       if (call) return call
     }
   }
+  return undefined
 }
 
 /** A small deterministic fixture for exercising Smith's public tool loop with the network offline. */

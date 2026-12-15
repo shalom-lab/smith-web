@@ -77,15 +77,19 @@ export function PopupMenu({ point, label, close, children }: {
   return <dialog ref={dialog} aria-label={label} className="tools-dialog chat-settings chat-anchored chat-actions-popup"
     onClick={event => { if (event.target === dialog.current) close() }}
     onCancel={event => { event.preventDefault(); close() }}>
-    <div className="chat-action-list">{children}</div>
+    <ActionList label={label}>{children}</ActionList>
   </dialog>
 }
 
-export function ProjectMenu({ point, name, close, manage, remove }: {
-  point: MenuPoint; name: string; close: () => void; manage: () => void; remove: () => void
-}) {
-  return <PopupMenu point={point} label={"项目操作：" + name} close={close}>
-    <button autoFocus onClick={manage}>管理项目</button>
-    <button className="chat-delete-item" onClick={remove}>删除项目</button>
-  </PopupMenu>
+export function ActionList({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="chat-action-list" aria-label={label} onKeyDown={event => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return
+    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]
+    if (!items.length) return
+    event.preventDefault()
+    const index = items.indexOf(document.activeElement as HTMLButtonElement)
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length
+    items[next].focus()
+  }}>{children}</div>
 }

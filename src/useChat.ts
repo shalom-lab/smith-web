@@ -20,7 +20,8 @@ interface LiveTurn {
 }
 const empty: Checkpoint = { history: [], offset: 0, status: null }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
-const storageKey = "smith-web-draft-storage"
+const draftOwner = (projectId?: string) => projectId ? "project:" + projectId : "new"
+const storageKey = (projectId?: string) => "smith-web-draft-storage" + (projectId ? ":" + projectId : "")
 const projectKey = "smith-web-draft-project-v2"
 function tabValue(key: string) {
   try { return sessionStorage.getItem(key) ?? undefined } catch { return undefined }
@@ -42,12 +43,13 @@ export function useChat() {
   const [projects, setProjects] = useState<Project[]>([])
   const [draftBuiltIn, setStorage] = useState(true)
   function setDraftBuiltIn(value: boolean) {
-    rememberTab(storageKey, value ? "on" : "off")
+    rememberTab(storageKey(draftProject), value ? "on" : "off")
     setStorage(value)
   }
   const [draftProject, setDraftProject] = useState<string | undefined>(() => tabValue(projectKey))
   const projectRefresh = useRef<Promise<unknown> | undefined>(undefined)
   const [id, setId] = useState<string | null>(null)
+  const draftKey = id ?? draftOwner(draftProject)
   const selected = useRef<string | null>(null)
   const [view, setView] = useState<Checkpoint>(empty)
   const [preferredMode, setPreferredMode] = useState<AgentMode>()
@@ -63,7 +65,7 @@ export function useChat() {
   function changeMode(next: AgentMode) {
     if (modeLocked) return
     setPreferredMode(next)
-    if (id) rememberTab("smith:mode:" + id, next)
+    rememberTab("smith:mode:" + draftKey, next)
   }
   const agents = useRef(new Map<string, AgentRuntime>())
   const unreadable = useRef(new Set<string>())
@@ -135,17 +137,16 @@ export function useChat() {
     } finally { if (selected.current === id) setLoadingEarlier(false) }
   }
 
-  function select(h: WebHost, sessionId: string | null, projectId?: string, restore = false) {
+  function select(h: WebHost, sessionId: string | null, projectId?: string) {
     minimumHistory.current = 32
     setLoadingEarlier(false)
     selected.current = sessionId
     ++viewRevision.current
     setId(sessionId)
-    const savedMode = sessionId ? tabValue("smith:mode:" + sessionId) : undefined
+    const savedMode = tabValue("smith:mode:" + (sessionId ?? draftOwner(projectId)))
     setPreferredMode(savedMode === "plan" || savedMode === "execute" ? savedMode : undefined)
     setDraftProject(projectId)
-    const preference = restore && !sessionId ? tabValue(storageKey) : undefined
-    if (!preference) rememberTab(storageKey)
+    const preference = !sessionId && tabValue(storageKey(projectId))
     setStorage(preference ? preference === "on" : !projectId)
     rememberTab(projectKey, projectId)
     setView(empty)
@@ -186,7 +187,7 @@ export function useChat() {
       setHost(h)
       const latest = h.selectedSession()
       const restored = rows.some(row => row.id === latest) ? latest : null
-      select(h, restored, restored ? undefined : tabValue(projectKey), true)
+      select(h, restored, restored ? undefined : tabValue(projectKey))
     }
     void initialize().catch(err => {
       if (alive) {
@@ -252,7 +253,7 @@ export function useChat() {
       if (event.type === "model_start" && selected.current === event.sessionId && agents.current.has(event.sessionId))
         void loadView(host, event.sessionId)
       if (["session_created", "session_renamed", "session_deleted", "session_cleared", "session_saved",
-        "session_archive_changed", "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
+        "session_pin_changed", "session_archive_changed", "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) channel?.postMessage(event.sessionId)
       if (["session_archive_changed", "session_model_changed", "session_project_changed", "session_workspaces_changed"].includes(event.type)) {
         void refreshDirectory(host).catch(err => setError(errorText(err)))
         return
@@ -279,11 +280,15 @@ export function useChat() {
     }
   }, [host])
 
-  function selectCreated(h: WebHost, chat: SessionMeta, original: string | null) {
+  function selectCreated(h: WebHost, chat: SessionMeta, original: string | null = null) {
     ++directoryRevision.current
     setSessions(rows => [chat, ...rows.filter(row => row.id !== chat.id)])
     if (selected.current === original) {
-      if (!original && preferredMode) rememberTab("smith:mode:" + chat.id, preferredMode)
+      if (!original) {
+        rememberTab("smith:mode:" + chat.id, preferredMode)
+        rememberTab("smith:mode:" + draftKey)
+        rememberTab(storageKey(draftProject))
+      }
       select(h, chat.id)
       if (!original) setPreferredMode(preferredMode)
     }
@@ -297,7 +302,7 @@ export function useChat() {
     setCreating(true)
     try {
       const chat = unwrap(await h.createChat({ title, projectId: draftProject, builtIn: draftBuiltIn }))
-      return selectCreated(h, chat, null)
+      return selectCreated(h, chat)
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
@@ -311,7 +316,7 @@ export function useChat() {
       if (!id) {
         const created = unwrap(await host.createChat({ projectId: draftProject, workspaceId: existingId,
           builtIn: !existingId || draftBuiltIn, mode }))
-        return selectCreated(host, created, null)
+        return selectCreated(host, created)
       }
       if (!existingId && builtIn) {
         unwrap(await host.chats.workspaces.update(id, builtIn.id, { enabled: true }))
@@ -323,15 +328,15 @@ export function useChat() {
     } finally { creatingRef.current = false; setCreating(false) }
   }
 
-  async function startWorkspaceChat(existingId?: string) {
+  async function startWorkspaceChat() {
     if (!host || creatingRef.current) return
     const original = selected.current
     creatingRef.current = true
     setCreating(true)
     try {
-      const workspace = existingId ? unwrap(await host.openWorkspace(existingId)) : unwrap(await host.pickWorkspace())
+      const workspace = unwrap(await host.pickWorkspace())
       if (!workspace || selected.current !== original) return
-      const created = unwrap(await host.createChat({ title: existingId ? undefined : workspace.name, workspaceId: workspace.id, mode: "read-write", useAsDefault: true }))
+      const created = unwrap(await host.createChat({ title: workspace.name, workspaceId: workspace.id, mode: "read-write", useAsDefault: true }))
       selectCreated(host, created, original)
     } finally { creatingRef.current = false; setCreating(false) }
   }
@@ -438,10 +443,10 @@ export function useChat() {
       return false
     }
   }
-  return { host, id, mode, modeLocked, changeMode, sessions, projects, draftProject, draftBuiltIn, setDraftBuiltIn, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
+  return { host, id, mode, modeLocked, changeMode, sessions, projects, draftKey, draftProject, draftBuiltIn, setDraftBuiltIn, addBrowserWorkspace, projectChanged, view, queued, loading, error, setError,
     live: id ? runs[id] : undefined, creating, loadEarlier, loadingEarlier,
     continueQueue: (model: InputRoute) => {
-      if (id && view.status?.status === "idle" && queued.length) return perform("drain", "", model)
+      return id && view.status?.status === "idle" && queued.length ? perform("drain", "", model) : undefined
     },
     select: (target: string | null, projectId?: string) => { if (host && !creatingRef.current) select(host, target, projectId) }, startWorkspaceChat,
     isRunning: (target: string) => agents.current.has(target), perform, stop, changeModel, checkOperation, changeInput,

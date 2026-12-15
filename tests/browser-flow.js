@@ -571,6 +571,15 @@ async function main() {
   }
   expect(mode()?.value === "execute", "Build must be the default")
   await changeMode("plan")
+  setValue(elements('textarea[aria-label="消息"]')[0], "Plan draft")
+  await reload()
+  await until(() => mode() && !mode().disabled && elements('textarea[aria-label="消息"]')[0]?.value === "Plan draft", "Draft lost on reload")
+  expect(mode().value === "plan", "Reload turned an unsent Plan draft into Build")
+  await click("纯聊天")
+  await until(() => button("管理当前对话") && !mode()?.disabled, "Could not visit an existing chat")
+  await click("新对话")
+  await until(() => elements('textarea[aria-label="消息"]')[0]?.value === "Plan draft", "Draft lost during navigation")
+  expect(mode().value === "plan", "Navigation changed the unsent Plan draft mode")
   await click("可用工具")
   const planCatalog = await until(() => elements(".tool-catalog")[0], "Missing Plan catalog")
   expect(planCatalog.textContent.includes("read_file") && !/write_file|edit_file|save_note|spawn_agent/.test(planCatalog.textContent),
@@ -603,6 +612,7 @@ async function main() {
   await click("关闭工具列表")
   await verifyAgentSettings()
   await click("新对话")
+  expect(mode().value === "execute", "A completed Plan leaked into the next draft")
   await addProvider("Alpha", api + "/alpha", "fixture-key-a", true)
   await verifyProjects({ createFile, frame, elements, button, click, openWorkspace, setValue, send, reload, contains, expect, until })
   await send("stream fixture")

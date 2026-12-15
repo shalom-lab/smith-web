@@ -59,13 +59,23 @@ async function snapshot(entry: Entry, path: string): Promise<Snapshot> {
   return { entry, path, children }
 }
 
+// Both uploads and copies reserve the name before streaming. Undo only our own empty placeholder.
+async function writeNewFile(parent: Directory, name: string, file: File) {
+  const handle = await parent.getFileHandle(name, { create: true })
+  try { await file.stream().pipeTo(await handle.createWritable()) }
+  catch (error) {
+    const current = await lookup(parent, name)
+    if (current?.kind === "file" && await current.isSameEntry(handle) && (await current.getFile()).size === 0)
+      await parent.removeEntry(name)
+    throw error
+  }
+}
+
 async function copy(node: Snapshot, parent: Directory, name: string, path: string) {
   checkPath(path)
   if (await lookup(parent, name)) throw new Error("目标位置已有同名文件或目录")
   if (node.file) {
-    const target = await parent.getFileHandle(name, { create: true })
-    const stream = await target.createWritable()
-    await node.file.stream().pipeTo(stream)
+    await writeNewFile(parent, name, node.file)
   } else {
     const target = await parent.getDirectoryHandle(name, { create: true }) as Directory
     for (const child of node.children!) await copy(child, target, child.entry.name, path + "/" + child.entry.name)
@@ -105,14 +115,7 @@ export async function applyFileAction(directory: FileSystemDirectoryHandle, acti
   const entry = await lookup(parent, name)
   if (action.type === "upload") {
     if (entry) throw new Error("目标位置已有同名文件或目录")
-    const handle = await parent.getFileHandle(name, { create: true })
-    try { await action.file.stream().pipeTo(await handle.createWritable()) }
-    catch (error) {
-      const current = await lookup(parent, name)
-      if (current && await current.isSameEntry(handle) && (await handle.getFile()).size === 0) await parent.removeEntry(name)
-      throw error
-    }
-    return
+    return writeNewFile(parent, name, action.file)
   }
   if (action.type === "mkdir") {
     if (entry) throw new Error("目标位置已有同名文件或目录")
